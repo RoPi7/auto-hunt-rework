@@ -107,4 +107,22 @@ public final class Pathing {
     public static boolean busy() {
         return available() && BaritoneBridge.busy();
     }
+
+    /** Whether Baritone is walking a path this moment: a goal it holds without a path counts only for {@link #busy()}. */
+    public static boolean isPathing() {
+        return available() && BaritoneBridge.isPathing();
+    }
+
+    /**
+     * Drops whatever Baritone was doing and has it go to the nearest block of this kind it knows
+     * of, into it where it can be walked into: Baritone's own "goto nether_portal".
+     */
+    public static void getToBlock(net.minecraft.block.Block block) {
+        if (available()) BaritoneBridge.getToBlock(block);
+    }
+
+    /** Whether Baritone's get-to-block process is still at it. */
+    public static boolean getToBlockActive() {
+        return available() && BaritoneBridge.getToBlockActive();
+    }
 }

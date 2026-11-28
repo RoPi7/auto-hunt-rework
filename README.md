@@ -60,7 +60,14 @@ passes. See below.
 | `better-auto-log` | Meteor's AutoLog for an account nobody is watching: logs off on low health (`smart` included), on fewer than `min-totems` totems, on untrusted players, 32k and listed entities -- but only once there has been no real keyboard or mouse input for a minute, never in the login queue's waiting room, totems counted only once the server has sent the inventory and not while a regear runs. Every logoff goes through `remote-foundation` as `[AutoLog] <reason>` and switches the module off; `smart-toggle` switches it on again once health is back. |
 | `addon-elytra-fly` | `mode`: **Bounce** (below) or **Pitch40**, the overworld's sawtooth glide between `pitch40-lower-bounds` and `pitch40-upper-bounds` -- the dive at `pitch-down` flattening to `pitch-soar` below `soar-below`, the climb at `pitch-up`, one rocket per climb above `rocket-at` and one every 45 ticks below `emergency-rocket`, rockets from the hotbar or offhand only. Pitch40 leaves the yaw to whoever flies, takes off on its own (a jump, the elytra opened level on the way down) and climbs from a low start on the emergency rockets instead of switching off; it has no stuck detector or recovery. `highway-scan` switches the module to Bounce, `trail-follower` to Pitch40. Bounce: the highway stuck detector and the set-back recovery. The heading is its `travel-dir`, one of the eight highway headings, set when it turns on: switched on by hand, the account's yaw snapped to the nearest heading; started by HighwayScan, HighwayScan's `travel-dir`. The pitch is the fixed `pitch`; the Dynamic pitch group is obstacle evasion only (flatter `obstacle-pitch` while a block sticks out of the floor ahead). The centre of the road comes from the highway definitions (`NetherHighways`). |
 | `auto-regear` | Regears from a shulker box in the ender chest, in the nether or the overworld (never in the end). See below. |
-| `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals. |
+| `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals. While `portal-skip-detector`, `area-analysis`, `trail-finder` or `stash-alert` is on, also the deep pass behind them (see below). |
+| `portal-skip-detector` | The old indicators' suspicion levels, mob counts, areas, terrain readings, combinations and portal check. See below. |
+| `indicators` | Logs off or chimes (`LogOff`, `Ping`, `Ignore`) on `suspicious-item`, `sus-particle`, `mobs-below` and `sus-entity`, with the old lists and threshold; `adaptive-mode` and `deactivateOnHighway` as in the old indicators. Adds no weight and knows no suspicion level. The readings come from `entity-analysis`, which it switches on. |
+| `trail-finder` | The old indicators' Portals & Trails group: `unlinked-portal` (with `unlinkedPortalRadius`), `portal`, `phase-trail`, and the unwired `new-trail` and `unfollowed-old-trail`, each `LogOff`, `Ping` or `Ignore`, with `adaptive-mode` and `deactivateOnHighway`. Its readings come from chunk-analysis's deep pass (the portals, and the edge scan for phase trails, which runs only while this module is on); phase trails are written as `goalsPhase` for the web map. |
+| `stash-alert` | Storage blocks in a chunk as it arrives (chests, barrels, the rest; mansions passed over), groups of `entityChestEntities`, `log-on-stash`. Also the chest minecarts, scanned by the module itself whenever it is on: `minecart-in-nether` and `stacked-minecarts` (5 or more in a chunk), each `LogOff`, `Ping` or `Ignore`, and `ping-sus-minecarts`, a toast for a minecart pushed off the middle of its block. |
+| `area-analysis` | The old area analysis: trail centres (and `trail-center-goals`, recent goals on them), packet, flow, 1.12 and spawnless areas, unusual chunk patterns, `log-on-1-12-area`, `log-on-sus-area`, `ping-sus-spots`, the combinations and the suspicion level for `portal-skip-detector`. Driven by `chunk-analysis` at the end of its tick. |
+| `entity-analysis` | The old entity analysis: weighs and counts the mobs in chunks not yet within 60 blocks, spreads the counts over `mob-cons-radius`, keeps floor items and the positions of `position-relevant-entities`, mobs in lava, high striders, odd nether entities and rockets, and hands items, particles, deep mobs and suspicious entities to `indicators`. |
+| `auto-portal` | Builds a nether portal where the account is (on the ground `offsetForward` ahead, or in the air on a block of its own after the midair brake), lights it and walks in; switches off on any change of dimension. Needs 13 obsidian and flint and steel in the hotbar. `portal-skip-detector`'s portal check uses it. |
 | `chunk-data-manager` | Saves and loads the chunk data as JSON region files under `addon-chunk-data/<Dimension>/`, unloading regions further than `region-max-dist`. |
 | `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. |
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
@@ -77,8 +84,9 @@ Each module that says anything in chat has a **Chat** settings group with a swit
 | Module | Switches |
 | --- | --- |
 | `highway-scan`, `trail-follower`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
-| `anchor-alert`, `chunk-data-manager` | `log-important` |
-| `auto-timer`, `chunk-analysis` | `log-debug` |
+| `chunk-analysis`, `portal-skip-detector`, `auto-portal` | `log-important`, `log-debug` |
+| `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis` | `log-important` |
+| `auto-timer` | `log-debug` |
 
 `better-auto-log` says nothing in chat: its reason is on the disconnect screen and in the game log.
 
@@ -338,14 +346,73 @@ the module on and a server set.
   seen, so they write no trail goals when they arrive, and its trail goals are followed. Downloaded
   data is not sent back.
 
+### Portal skip detector
+
+`portal-skip-detector` is the old indicators module less what moved to `indicators`, `trail-finder`
+and `stash-alert`, with the old setting names and defaults. Every chunk has a suspicion level:
+`area-analysis` works it out for each trail centre from the mobs spread over it, the spawnless
+area's weight (twice with a flow-free ring around it), `flowlessAreaWeight` and the floor-item gap,
+and every indicator that fires at a chunk adds its weight. The groups:
+
+- General: `adaptive-mode`, `deactivateOnHighway`, `filter-in-deep-nether`.
+- Level: `high-sus-lvl`, `very-high-sus-lvl`, `extremely-high-sus-lvl` with their thresholds, and
+  the two rings `surrounded` / `surrounded-2` with radius, diamond and weight.
+- Entities: `high-amount-of-entities`, `very-high-amount-of-entities`, `high-local-mob-density`,
+  `high-amount-of-on-lava-entities`, `high-up-strider`.
+- Area: `spawnless-area`, `gaps-in-floor-items`, `singular-old-chunk` (unwired).
+- Terrain: `sus-lava`, `sus-blocks` (with `susBlocks`), `sus-pillar`.
+- Combinations: `return-portal-spot`, `hidden-portal-spot`.
+- Config: `flowlessAreaWeight`. Portal check: as before.
+
+Each reaction is `LogOff`, `Portal`, `Ping`, `MarkHigh` / `MarkVeryHigh` / `MarkExtreme`, `WeightOnly`
+or `Ignore`; every one but `Ignore` adds the weight. Anything but a Mark or `WeightOnly` writes the
+chunk up as very suspicious, then chimes, logs off, or (`Portal`) goes to look: the account flies to
+the spot whose 3x3 (`cover-radius`) holds the most suspicious chunks, kept `portal-clearance-chunks`
+away from known portals; `trail-follower` goes off for the errand. `auto-portal` builds the portal;
+on the overworld side the old ground within `check-radius` is counted once `loaded-fraction` of it
+has arrived. `old-chunks-to-log-off` or more logs off; fewer, and the account steps out onto a block
+in front of the frame, walks back in, steps clear of the portal on the nether side and
+`trail-follower` comes back on. A leg that takes longer than `step-timeout-seconds` logs off. No
+errand starts on the way to a goal somebody set (the website's, or PlayerGoal mode), without 13
+obsidian, or (`no-portal-on-1.12`) on 1.12 ground. Switching the module on switches on
+`chunk-data-manager`, `chunk-analysis`, `area-analysis` and `entity-analysis`.
+
+Two readings never fire, as in the old addon: `high-amount-of-entities` and
+`very-high-amount-of-entities` test a chunk value no chunk ever has. And every chunk that is not a
+bastion gets the disturbance mark `hidden-portal-spot` asks for, so that combination comes down to
+a trail centre on a spawnless area with no flowing lava in its outer ring.
+
+### Deep analysis
+
+`chunk-analysis`'s deep pass runs while `portal-skip-detector`, `area-analysis`, `trail-finder` or
+`stash-alert` is on. Per chunk, from the nether roof down:
+
+- portals (`ping-portals` chimes);
+- the least gap between two `spawnable-blocks` in any column, for the spawnless areas;
+- `rotateable-blocks` lying on their side (pillars);
+- dug shafts (`use-dungeon-stash-analysis`);
+- flowing lava below y 32 (`check-sus-lava-in-1-12-chunks`, `flow-air-below`);
+- air below y 32 or above `air-sus-above` in 1.19 nether chunks (`alert-sus-air-32`, `air-threshold-old-terrain`);
+- `susBlocks`;
+- mansions (`mansionBlocks`) and bastions (`bastionBlocks`);
+- and while `trail-finder` is on, the edge scan for phase trails (Edge scan group, `phase-chunk-cutoff`).
+
+Block updates of `new-chunk-blocks` (water, lava) mark a chunk as still flowing; `alert-blocks`
+also say so in chat. The block lists default to the old profile's values. The deep readings are kept
+in the region files; the isolated-air and cave-air markers, which only drew on the old radar, are
+not ported.
+
 ### Chunk data files
 
 One JSON file per 32x32-chunk region, `addon-chunk-data/<Dimension>/<regX>.<regZ>.json`, holding
-`regX`, `regZ`, `dimension` and a `maps` object with one object per populated map (`terrainAge`,
-`oldChunks`, `goalsRecent`, `goals1d12`, `goalsAncient`), each keyed `"x,z"` by chunk. Maps under
-other names are skipped when a file is read. Files are written when a region leaves memory, when
-the world is left and when the game closes; an unchanged region is not rewritten. The upload to the
-web map is the same JSON with a `render` block added; the file never carries one.
+`regX`, `regZ`, `dimension` and a `maps` object with one object per populated map, each keyed
+`"x,z"` by chunk: `terrainAge`, `oldChunks`, `goalsRecent`, `goals1d12`, `goalsAncient`, and the deep
+analysis's maps (portals, still-flowing chunks, phase trails, the area scans' findings and suspicion
+levels). Maps under other names are skipped when a file is read. Files are written when a region
+leaves memory, when the world is left and when the game closes; an unchanged region is not
+rewritten. The upload to the web map carries only the maps it draws -- the five above plus
+`portals`, `unfinishedChunks` and `goalsPhase` -- with a `render` block added; the file never
+carries one.
 
 ## Building
 

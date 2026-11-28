@@ -20,6 +20,7 @@ import meteordevelopment.meteorclient.utils.world.Dimension;
 import meteordevelopment.orbit.EventHandler;
 import com.highwayscan.utils.ChunkLoading;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Vec3d;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
@@ -33,8 +34,11 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -566,6 +570,338 @@ public class ChunkDataManager extends Module {
             return Math.hypot(chunk.getCenterX() - x, chunk.getCenterZ() - z) <= radius;
         });
         return before - goals.size();
+    }
+
+    //--- the deeper analysis ------------------------------------------------------------------------------
+    //
+    //What chunk-analysis's deep pass, area-analysis and entity-analysis write down for
+    //portal-skip-detector, trail-finder and stash-alert. Plain storage: what a value means is the
+    //business of whoever reads it. Only the maps the web map draws mark their region for upload.
+
+    private int read(ChunkPos chunkPos, Function<ChunkDataRegion, ConcurrentHashMap<ChunkPosSerializable, Integer>> map, int fallback) {
+        return map.apply(accessRegion(chunkPos)).getOrDefault(new ChunkPosSerializable(chunkPos), fallback);
+    }
+
+    private void write(ChunkPos chunkPos, Function<ChunkDataRegion, ConcurrentHashMap<ChunkPosSerializable, Integer>> map, int val) {
+        map.apply(accessRegion(chunkPos)).put(new ChunkPosSerializable(chunkPos), val);
+    }
+
+    //portals: 1 where a nether portal block was seen in the chunk
+    public void putPortal(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.portals, val);
+        regionChanged(chunkPos);
+    }
+
+    public int getPortal(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.portals, -1);
+    }
+
+    /** Whether a portal was seen in this chunk of the given dimension. */
+    public boolean portalIn(ChunkPos chunkPos, Dimension dimension) {
+        return accessRegion(chunkPos, dimension).portals.getOrDefault(new ChunkPosSerializable(chunkPos), -1) > 0;
+    }
+
+    /** The portals recorded within radius chunks of this one, in the account's dimension. */
+    public List<ChunkPos> portalsNear(ChunkPos center, int radius) {
+        List<ChunkPos> found = new ArrayList<>();
+
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                ChunkPos chunk = new ChunkPos(center.x + x, center.z + z);
+                if (getPortal(chunk) > 0) found.add(chunk);
+            }
+        }
+
+        return found;
+    }
+
+    //how near a portal stops a chunk counting as very suspicious: the nine chunks round it
+    public static final int PORTAL_SUS_CLEARANCE = 1;
+
+    /** Whether there is a portal in or beside this chunk. */
+    public boolean nextToAPortal(ChunkPos chunkPos) {
+        for (int x = -PORTAL_SUS_CLEARANCE; x <= PORTAL_SUS_CLEARANCE; x++) {
+            for (int z = -PORTAL_SUS_CLEARANCE; z <= PORTAL_SUS_CLEARANCE; z++) {
+                if (getPortal(new ChunkPos(chunkPos.x + x, chunkPos.z + z)) > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Lava or water still flowing in the chunk: written once. The spawnless areas around it (two
+     * chunks out, the chunk itself aside) are taken back -- ground still settling is no proof of
+     * anything spawn-proofed.
+     */
+    public void putUnfinishedChunk(ChunkPos chunkPos, int val) {
+        ChunkDataRegion region = accessRegion(chunkPos);
+        if (region.unfinishedChunks.putIfAbsent(new ChunkPosSerializable(chunkPos), val) != null) return;
+        regionChanged(chunkPos);
+
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                if (x == 0 && z == 0) continue;
+                putSpawnlessArea(new ChunkPos(chunkPos.x + x, chunkPos.z + z), 0);
+            }
+        }
+    }
+
+    public int getUnfinishedChunk(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.unfinishedChunks, -1);
+    }
+
+    //phase trails: 1 where an edge scan found one
+    public void putPhaseGoal(ChunkPos chunkPos, int val) {
+        if (!insideWorld(chunkPos)) return;
+        write(chunkPos, r -> r.goalsPhase, val);
+        regionChanged(chunkPos);
+    }
+
+    public int getPhaseGoal(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.goalsPhase, -1);
+    }
+
+    public void putLeastSpawnlessStretch(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.leastSpawnlessStretch, val);
+    }
+
+    public int getLeastSpawnlessStretch(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.leastSpawnlessStretch, -1);
+    }
+
+    //a cave-air or dug-shaft disturbance and the like: any value above 0 is one, which is what
+    //area-analysis's hidden-portal-spot asks; the number says which reading wrote it
+    public void putSuspiciousDungeon(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.suspiciousDungeons, val);
+    }
+
+    public int getSuspiciousDungeon(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.suspiciousDungeons, -1);
+    }
+
+    //the weighed mob count seen in a chunk before it came within entity-analysis's seen distance
+    public void addMob(ChunkPos chunkPos, int weight) {
+        if (getMobRadiusChunk(chunkPos)) return;
+        write(chunkPos, r -> r.preExistingMobs, getPreExistingMobs(chunkPos) + weight);
+    }
+
+    public int getPreExistingMobs(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.preExistingMobs, -1);
+    }
+
+    //whether entity-analysis has had the chunk within its seen distance, mobs and all
+    public void putMobRadiusChunk(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.mobRadiusChunks, val ? 1 : 0);
+    }
+
+    public boolean getMobRadiusChunk(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.mobRadiusChunks, 0) == 1;
+    }
+
+    //the mob counts spread over the chunks around them, kept as hundredths
+    public void addPreExistingMobsCons(ChunkPos chunkPos, double weight) {
+        write(chunkPos, r -> r.preExistingMobsCons, (int) Math.round((getPreExistingMobsCons(chunkPos) + weight) * 100));
+    }
+
+    public double getPreExistingMobsCons(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.preExistingMobsCons, 0) / 100.0;
+    }
+
+    public void addOnLavaEntity(ChunkPos chunkPos, int n) {
+        if (getMobRadiusChunk(chunkPos)) return;
+        write(chunkPos, r -> r.onLavaEntities, getOnLavaEntities(chunkPos) + n);
+    }
+
+    public int getOnLavaEntities(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.onLavaEntities, 0);
+    }
+
+    //1 where an item lay on the floor
+    public void putFloorItem(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.floorItems, val);
+    }
+
+    public int getFloorItem(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.floorItems, -1);
+    }
+
+    public void putTrailCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.trailCenters, val);
+    }
+
+    public int getTrailCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.trailCenters, -1);
+    }
+
+    public void putHasScannedTrailCenter(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScannedTrailCenters, val ? 1 : 0);
+    }
+
+    public boolean getHasScannedTrailCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedTrailCenters, 0) == 1;
+    }
+
+    public void put1d12TrailCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.trailCenters1d12, val);
+    }
+
+    public void putHasScanned1d12TrailCenter(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScanned1d12TrailCenters, val ? 1 : 0);
+    }
+
+    public boolean getHasScanned1d12TrailCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScanned1d12TrailCenters, 0) == 1;
+    }
+
+    public void putPacketSusAreaCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.packetSusAreaCenters, val);
+    }
+
+    public int getPacketSusAreaCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.packetSusAreaCenters, -1);
+    }
+
+    public void putHasScannedPacketSusArea(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScannedPacketSusAreas, val ? 1 : 0);
+    }
+
+    public boolean getHasScannedPacketSusArea(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedPacketSusAreas, 0) == 1;
+    }
+
+    public void putFlowSusAreaCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.flowSusAreaCenters, val);
+    }
+
+    public int getFlowSusAreaCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.flowSusAreaCenters, -1);
+    }
+
+    public void putHasScannedFlowSusArea(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScannedFlowSusAreas, val ? 1 : 0);
+    }
+
+    public boolean getHasScannedFlowSusArea(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedFlowSusAreas, 0) == 1;
+    }
+
+    public void putD12AreaCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.d12SusAreaCenters, val);
+    }
+
+    public void putHasScannedD12Area(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScannedD12Area, val ? 1 : 0);
+    }
+
+    public boolean getHasScannedD12Area(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedD12Area, 0) == 1;
+    }
+
+    public void putSpawnlessArea(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.spawnlessArea, val);
+    }
+
+    public int getSpawnlessArea(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.spawnlessArea, -1);
+    }
+
+    public void putHasScannedSpawnlessArea(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.hasScannedSpawnArea, val);
+    }
+
+    public int getHasScannedSpawnlessArea(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedSpawnArea, -1);
+    }
+
+    public void putSingularRecentChunk(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.singularRecentChunks, val);
+    }
+
+    //the suspicion level, kept as hundredths; -1 where none has been written
+    public double getSusLvl(ChunkPos chunkPos) {
+        int stored = read(chunkPos, r -> r.susLvl, Integer.MIN_VALUE);
+        return stored == Integer.MIN_VALUE ? -1 : stored / 100.0;
+    }
+
+    public void putSusLvlValue(ChunkPos chunkPos, double level) {
+        write(chunkPos, r -> r.susLvl, (int) Math.round(level * 100));
+    }
+
+    /** What the indicators that fired at a chunk have added to its level so far. */
+    public int getIndicatorWeight(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.indicatorWeights, 0);
+    }
+
+    public void putIndicatorWeight(ChunkPos chunkPos, int total) {
+        write(chunkPos, r -> r.indicatorWeights, total);
+    }
+
+    /** Whether the chunk is 1.12-era or ancient ground. */
+    public boolean oldTerrain(ChunkPos chunkPos) {
+        int age = getTerrainAge(chunkPos);
+        return age == 0 || age == 1;
+    }
+
+    //--- live, never saved -------------------------------------------------------------------------------
+
+    //where the position-relevant mobs stood in each chunk, this session
+    private final ConcurrentHashMap<ChunkPos, ArrayList<Vec3d>> liveMobPositions = new ConcurrentHashMap<>();
+
+    public ArrayList<Vec3d> getMobPositions(ChunkPos chunkPos) {
+        return liveMobPositions.getOrDefault(chunkPos, new ArrayList<>());
+    }
+
+    public void putMobPositions(ChunkPos chunkPos, ArrayList<Vec3d> positions) {
+        liveMobPositions.put(chunkPos, positions);
+    }
+
+    //chunks with a structure in them (a mansion), this session -- stash-alert does not count those
+    private final Set<ChunkPos> structures = ConcurrentHashMap.newKeySet();
+
+    public void putHasStructure(ChunkPos chunkPos) {
+        structures.add(chunkPos);
+    }
+
+    public boolean hasStructure(ChunkPos chunkPos) {
+        return structures.contains(chunkPos);
+    }
+
+    /**
+     * Counts, within radiusBlocks of a block position in the account's dimension, chunks whose
+     * terrain is 1.12-era and chunks that had already been generated. Returns {oldTerrain, recent}.
+     * Only the regions held in memory are looked at.
+     */
+    public int[] countTrailChunksNear(double blockX, double blockZ, double radiusBlocks) {
+        var regionList = getDimensionRegionList(PlayerUtils.getDimension());
+
+        int minRx = RegionPos.toRegionCoord((int) Math.floor((blockX - radiusBlocks) / 16));
+        int maxRx = RegionPos.toRegionCoord((int) Math.ceil((blockX + radiusBlocks) / 16));
+        int minRz = RegionPos.toRegionCoord((int) Math.floor((blockZ - radiusBlocks) / 16));
+        int maxRz = RegionPos.toRegionCoord((int) Math.ceil((blockZ + radiusBlocks) / 16));
+
+        int oldTerrain = 0;
+        int recent = 0;
+
+        for (int rx = minRx; rx <= maxRx; rx++) {
+            for (int rz = minRz; rz <= maxRz; rz++) {
+                ChunkDataRegion region = regionList.get(new RegionPos(rx, rz));
+                if (region == null) continue;
+
+                for (var entry : region.terrainAge.entrySet()) {
+                    if (entry.getValue() == 1 && nearEnough(entry.getKey(), blockX, blockZ, radiusBlocks)) oldTerrain++;
+                }
+
+                for (var entry : region.oldChunks.entrySet()) {
+                    if (entry.getValue() == 1 && nearEnough(entry.getKey(), blockX, blockZ, radiusBlocks)) recent++;
+                }
+            }
+        }
+
+        return new int[]{oldTerrain, recent};
+    }
+
+    private static boolean nearEnough(ChunkPosSerializable chunk, double x, double z, double radius) {
+        return Math.hypot(chunk.x * 16 + 8 - x, chunk.z * 16 + 8 - z) <= radius;
     }
 
     //--- the tick --------------------------------------------------------------------------------------

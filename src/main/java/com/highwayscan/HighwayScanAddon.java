@@ -2,6 +2,13 @@ package com.highwayscan;
 
 import com.highwayscan.hud.ChunkRadar;
 import com.highwayscan.modules.AnchorAlert;
+import com.highwayscan.modules.AreaAnalysis;
+import com.highwayscan.modules.AutoPortal;
+import com.highwayscan.modules.EntityAnalysis;
+import com.highwayscan.modules.Indicators;
+import com.highwayscan.modules.PortalSkipDetector;
+import com.highwayscan.modules.StashAlert;
+import com.highwayscan.modules.TrailFinder;
 import com.highwayscan.modules.AutoRegear;
 import com.highwayscan.modules.HighwayScan;
 import com.highwayscan.modules.AutoTimer;
@@ -42,6 +49,8 @@ public class HighwayScanAddon extends MeteorAddon {
         //the data and the analysis first: the modules after them look them up in their constructors
         Modules.get().add(new ChunkDataManager());
         Modules.get().add(new ChunkAnalysis());
+        Modules.get().add(new AreaAnalysis());
+        Modules.get().add(new EntityAnalysis());
         Modules.get().add(new HighwayScan());
         Modules.get().add(new TrailFollower());
         Modules.get().add(new AddonElytraFly());
@@ -49,6 +58,11 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new AutoTimer());
         Modules.get().add(new AnchorAlert());
         Modules.get().add(new BetterAutoLog());
+        Modules.get().add(new AutoPortal());
+        Modules.get().add(new PortalSkipDetector());
+        Modules.get().add(new Indicators());
+        Modules.get().add(new TrailFinder());
+        Modules.get().add(new StashAlert());
         Modules.get().add(new RemoteFoundation());
 
         Hud.get().register(ChunkRadar.INFO);

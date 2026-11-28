@@ -6,61 +6,132 @@ import meteordevelopment.meteorclient.utils.world.Dimension;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The chunk data of one 32x32 chunk region, as it is kept in memory and written to disk.
  *
- * Only what the highway scan reads is kept: the terrain age of every chunk the analysis has seen,
- * whether a chunk had been generated before (the packet palette), and the three goal maps the
- * trails are followed by. The file format: {@code regX}, {@code regZ}, {@code dimension} and a
- * {@code maps} object with one object per populated map, keyed {@code "x,z"}; maps under other
- * names are skipped on reading.
+ * The file format: {@code regX}, {@code regZ}, {@code dimension} and a {@code maps} object with one
+ * object per populated map, keyed {@code "x,z"}; maps under other names are skipped on reading.
+ * Every map holds integers.
  *
- * Values: terrainAge is 0 (ancient: no marker block from 1.12 or later), 1 (a 1.12-era marker
- * block) or 2 (a 1.19+ marker block). oldChunks is 1 for a chunk that had already been generated
- * when it arrived and 0 for one generated for the account. The goal maps hold a positive number
- * for a goal still to be flown to.
+ * What the highway scan and the trail follower read: terrainAge is 0 (ancient: no marker block from
+ * 1.12 or later), 1 (a 1.12-era marker block) or 2 (a 1.19+ marker block). oldChunks is 1 for a
+ * chunk that had already been generated when it arrived and 0 for one generated for the account.
+ * The goal maps hold a positive number for a goal still to be flown to.
+ *
+ * The rest is the deeper analysis behind portal-skip-detector, area-analysis and trail-finder: the
+ * portals seen, the chunks lava was still flowing in, the phase trail chunks, and the area scans'
+ * findings and what they have looked at already. Booleans are kept as 1 and 0, decimals as
+ * hundredths -- see ChunkDataManager, the only reader and writer.
+ *
+ * The file on disk holds every map. The upload to the web map only the ones it draws -- see
+ * {@link #UPLOADED}.
  */
 public class ChunkDataRegion {
     public RegionPos regionPos;
     public Dimension dimension;
 
+    //--- trails and goals ---------------------------------------------------------------------------
     public ConcurrentHashMap<ChunkPosSerializable, Integer> terrainAge;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> oldChunks;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> goalsRecent;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> goals1d12;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> goalsAncient;
 
+    //--- drawn on the web map as well ---------------------------------------------------------------
+    //a nether portal block somewhere in the chunk
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> portals;
+    //lava (or water) was still flowing in it: ground somebody has changed lately
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> unfinishedChunks;
+    //an edge between it and a neighbour that does not line up: a phase trail
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> goalsPhase;
+
+    //--- the deeper analysis, on disk only ----------------------------------------------------------
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> leastSpawnlessStretch;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> suspiciousDungeons;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> preExistingMobs;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> mobRadiusChunks;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> preExistingMobsCons;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> onLavaEntities;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> floorItems;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedTrailCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters1d12;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScanned1d12TrailCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> packetSusAreaCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedPacketSusAreas;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> flowSusAreaCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedFlowSusAreas;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> d12SusAreaCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedD12Area;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> spawnlessArea;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedSpawnArea;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> singularRecentChunks;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> susLvl;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> indicatorWeights;
+
+    /** The maps the upload to the web map carries: the ones it draws. */
+    public static final Set<String> UPLOADED = Set.of(
+        "terrainAge", "oldChunks", "goalsRecent", "goals1d12", "goalsAncient",
+        "portals", "unfinishedChunks", "goalsPhase"
+    );
+
+    //every map field, looked up once
+    private static final List<Field> MAP_FIELDS = new ArrayList<>();
+
+    static {
+        for (Field field : ChunkDataRegion.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers())) continue;
+            if (ConcurrentHashMap.class.equals(field.getType())) MAP_FIELDS.add(field);
+        }
+    }
+
     public ChunkDataRegion(RegionPos regionPos, Dimension dimension) {
         this.regionPos = regionPos;
         this.dimension = dimension;
 
-        this.terrainAge = new ConcurrentHashMap<>();
-        this.oldChunks = new ConcurrentHashMap<>();
-        this.goalsRecent = new ConcurrentHashMap<>();
-        this.goals1d12 = new ConcurrentHashMap<>();
-        this.goalsAncient = new ConcurrentHashMap<>();
+        for (Field field : MAP_FIELDS) {
+            try {
+                field.set(this, new ConcurrentHashMap<ChunkPosSerializable, Integer>());
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
-    /**
-     * Writes this region as JSON. Each populated map is written as its own object keyed by "x,z"
-     * chunk coordinates, so the file stays proportional to what is stored.
-     */
+    @SuppressWarnings("unchecked")
+    private ConcurrentHashMap<ChunkPosSerializable, Integer> map(Field field) {
+        try {
+            return (ConcurrentHashMap<ChunkPosSerializable, Integer>) field.get(this);
+        } catch (IllegalAccessException e) {
+            return null;
+        }
+    }
+
+    /** Writes this region as JSON with every map: the file on disk. */
     public void writeJson(JsonWriter writer) throws IOException {
-        writeJson(writer, null);
+        writeJson(writer, null, false);
     }
 
     /**
-     * The same, with a picture of the region attached for the web map: one colour per chunk as the
-     * chunk radar draws it, under "render" as {format, width, height, order, data}, data being
-     * 32x32 RRGGBBAA hex values in z*32+x order (00000000 where nothing is drawn). The file on
-     * disk never carries it; only the upload does. A null or wrongly sized render writes none.
+     * The upload to the web map: the maps it draws ({@link #UPLOADED}) with a picture of the region
+     * attached, one colour per chunk as the chunk radar draws it, under "render" as {format, width,
+     * height, order, data}, data being 32x32 RRGGBBAA hex values in z*32+x order (00000000 where
+     * nothing is drawn). A null or wrongly sized render writes none.
      *
      * @param render 32*32 ARGB ints indexed localZ*32 + localX
      */
     public void writeJson(JsonWriter writer, int[] render) throws IOException {
+        writeJson(writer, render, true);
+    }
+
+    private void writeJson(JsonWriter writer, int[] render, boolean uploadOnly) throws IOException {
         writer.beginObject();
 
         writer.name("regX").value(regionPos.regX);
@@ -86,24 +157,19 @@ public class ChunkDataRegion {
 
         writer.name("maps").beginObject();
 
-        for (Field field : ChunkDataRegion.class.getDeclaredFields()) {
-            if (!ConcurrentHashMap.class.equals(field.getType())) continue;
+        for (Field field : MAP_FIELDS) {
+            if (uploadOnly && !UPLOADED.contains(field.getName())) continue;
 
-            ConcurrentHashMap<?, ?> map;
-            try {
-                map = (ConcurrentHashMap<?, ?>) field.get(this);
-            } catch (IllegalAccessException e) {
-                continue;
-            }
+            ConcurrentHashMap<ChunkPosSerializable, Integer> map = map(field);
             if (map == null || map.isEmpty()) continue;
 
             writer.name(field.getName());
             writer.beginObject();
 
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                ChunkPosSerializable key = (ChunkPosSerializable) entry.getKey();
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : map.entrySet()) {
+                ChunkPosSerializable key = entry.getKey();
                 writer.name(key.x + "," + key.z);
-                writer.value((Integer) entry.getValue());
+                writer.value(entry.getValue());
             }
 
             writer.endObject();
@@ -135,16 +201,16 @@ public class ChunkDataRegion {
         while (reader.hasNext()) {
             String fieldName = reader.nextName();
 
-            Field field;
-            try {
-                field = ChunkDataRegion.class.getDeclaredField(fieldName);
-            } catch (NoSuchFieldException e) {
-                //a map this class has no field for
-                reader.skipValue();
-                continue;
+            Field field = null;
+            for (Field f : MAP_FIELDS) {
+                if (f.getName().equals(fieldName)) {
+                    field = f;
+                    break;
+                }
             }
 
-            if (!ConcurrentHashMap.class.equals(field.getType())) {
+            if (field == null) {
+                //a map this class has no field for
                 reader.skipValue();
                 continue;
             }
@@ -185,8 +251,11 @@ public class ChunkDataRegion {
 
     /** Whether nothing has been recorded in this region at all. */
     public boolean isEmpty() {
-        return terrainAge.isEmpty() && oldChunks.isEmpty() && goalsRecent.isEmpty()
-            && goals1d12.isEmpty() && goalsAncient.isEmpty();
+        for (Field field : MAP_FIELDS) {
+            ConcurrentHashMap<ChunkPosSerializable, Integer> map = map(field);
+            if (map != null && !map.isEmpty()) return false;
+        }
+        return true;
     }
 
     /**
@@ -195,10 +264,10 @@ public class ChunkDataRegion {
      * is taken from the disk.
      */
     public void mergeFrom(ChunkDataRegion diskRegion) {
-        terrainAge.putAll(diskRegion.terrainAge);
-        oldChunks.putAll(diskRegion.oldChunks);
-        goalsRecent.putAll(diskRegion.goalsRecent);
-        goals1d12.putAll(diskRegion.goals1d12);
-        goalsAncient.putAll(diskRegion.goalsAncient);
+        for (Field field : MAP_FIELDS) {
+            ConcurrentHashMap<ChunkPosSerializable, Integer> mine = map(field);
+            ConcurrentHashMap<ChunkPosSerializable, Integer> theirs = diskRegion.map(field);
+            if (mine != null && theirs != null) mine.putAll(theirs);
+        }
     }
 }

@@ -33,9 +33,23 @@ import net.minecraft.world.chunk.Palette;
 import net.minecraft.world.chunk.PalettedContainer;
 import net.minecraft.world.chunk.WorldChunk;
 
+import com.highwayscan.utils.Reactions;
+import meteordevelopment.meteorclient.events.packets.PacketEvent;
+import meteordevelopment.meteorclient.settings.IntSetting;
+import net.minecraft.block.PillarBlock;
+import net.minecraft.fluid.Fluids;
+import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.network.packet.s2c.play.ChunkDeltaUpdateS2CPacket;
+import net.minecraft.util.math.Direction;
+
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Reads every chunk as it arrives and writes down what the hunt follows.
@@ -75,9 +89,204 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
-    //every goal chunk the analysis writes down, one line per chunk: routine only -- the finding
-    //worth telling is the hunt's trail beside the road
-    private final ChatLog chat = ChatLog.debugOnly(this);
+    //--- the deep pass: the readings behind portal-skip-detector, area-analysis, trail-finder and
+    //stash-alert, run only while one of them is on ---------------------------------------------------
+
+    private final SettingGroup sgDeep = settings.createGroup("Deep analysis");
+    private final SettingGroup sgAir = settings.createGroup("Air");
+    private final SettingGroup sgEdge = settings.createGroup("Edge scan");
+
+    private final Setting<List<Block>> spawnableBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("spawnable-blocks")
+        .description("Blocks mobs can spawn on: the gaps between them in each column are what area-analysis's spawnless areas are measured by.")
+        .defaultValue(Blocks.NETHERRACK, Blocks.NETHER_BRICKS, Blocks.NETHER_GOLD_ORE, Blocks.NETHER_QUARTZ_ORE, Blocks.SOUL_SAND,
+            Blocks.SOUL_SOIL, Blocks.BASALT, Blocks.BLACKSTONE, Blocks.WARPED_NYLIUM, Blocks.CRIMSON_NYLIUM, Blocks.POLISHED_BLACKSTONE,
+            Blocks.POLISHED_BLACKSTONE_BRICKS, Blocks.CHISELED_POLISHED_BLACKSTONE, Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS, Blocks.GRAVEL)
+        .build()
+    );
+
+    private final Setting<List<Block>> nonSpawnPreventingBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("non-spawn-preventing-blocks")
+        .description("Blocks mobs can spawn in, as in air, e.g. grass.")
+        .build()
+    );
+
+    public final Setting<Boolean> pingPortals = sgDeep.add(new BoolSetting.Builder()
+        .name("ping-portals")
+        .description("Chime for a chunk with a nether portal in it, and for a 1.12 area area-analysis finds.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> filterSusInNewchunks = sgDeep.add(new BoolSetting.Builder()
+        .name("filter-sus-in-newchunks")
+        .description("Discard the suspicious findings (pillars, shafts, lava, air) in chunks generated for the account.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<List<Block>> newChunkBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("new-chunk-blocks")
+        .description("Updates of these blocks arriving mark the chunk as still flowing (water, lava): ground somebody changed lately.")
+        .defaultValue(Blocks.WATER, Blocks.LAVA)
+        .build()
+    );
+
+    private final Setting<List<Block>> alertBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("alert-blocks")
+        .description("Updates of these blocks arriving signal stash activity: said in chat, and the chunk marked as still flowing.")
+        .build()
+    );
+
+    private final Setting<Boolean> flowAirBelowCheck = sgDeep.add(new BoolSetting.Builder()
+        .name("flow-air-below")
+        .description("Also mark a chunk as still flowing where flowing lava has air below it.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Boolean> checkSusLavaIn1d12 = sgDeep.add(new BoolSetting.Builder()
+        .name("check-sus-lava-in-1-12-chunks")
+        .description("Look at flowing lava below y 32 in the nether for portal-skip-detector's sus-lava: lava over it, and no spawnable block two above.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<List<Block>> rotateableBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("rotateable-blocks")
+        .description("Blocks which can rotate: one lying on its side is a pillar somebody built (sus-pillar).")
+        .defaultValue(Blocks.BASALT, Blocks.DEEPSLATE)
+        .build()
+    );
+
+    private final Setting<Boolean> dungeonStashAnalysis = sgDeep.add(new BoolSetting.Builder()
+        .name("use-dungeon-stash-analysis")
+        .description("Analyses pillars of terrain to find dug (and filled) shafts.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<List<Block>> dungeonFilterBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("dungeon-blocks-filter")
+        .description("Blocks the shaft analysis passes over: trees and the like.")
+        .visible(dungeonStashAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Integer> dungeonEspMinCandidates = sgDeep.add(new IntSetting.Builder()
+        .name("dungeon-sensitivity")
+        .description("Minimum amount of shaft block candidates in one column.")
+        .defaultValue(7)
+        .min(1)
+        .sliderMax(50)
+        .visible(dungeonStashAnalysis::get)
+        .build()
+    );
+
+    private final Setting<List<Block>> mansionBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("mansionBlocks")
+        .description("Blocks which together indicate a mansion: stash-alert passes such a chunk over.")
+        .defaultValue(Blocks.DARK_OAK_LOG, Blocks.OAK_PLANKS, Blocks.BIRCH_PLANKS, Blocks.DARK_OAK_PLANKS)
+        .build()
+    );
+
+    private final Setting<List<Block>> bastionBlocks = sgDeep.add(new BlockListSetting.Builder()
+        .name("bastionBlocks")
+        .description("Blocks which together indicate a bastion: no pillars are looked for in one, and the edge scan passes them over.")
+        .defaultValue(Blocks.POLISHED_BLACKSTONE_BRICKS, Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS, Blocks.POLISHED_BLACKSTONE_BRICK_WALL,
+            Blocks.POLISHED_BLACKSTONE_BRICK_SLAB, Blocks.POLISHED_BLACKSTONE_BUTTON, Blocks.POLISHED_BLACKSTONE_WALL, Blocks.POLISHED_BLACKSTONE,
+            Blocks.GILDED_BLACKSTONE, Blocks.BLACKSTONE_STAIRS, Blocks.POLISHED_BLACKSTONE_SLAB, Blocks.POLISHED_BLACKSTONE_STAIRS,
+            Blocks.CHISELED_POLISHED_BLACKSTONE, Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS, Blocks.BLACKSTONE_WALL, Blocks.BLACKSTONE,
+            Blocks.BLACKSTONE_SLAB, Blocks.POLISHED_BLACKSTONE_PRESSURE_PLATE)
+        .build()
+    );
+
+    private final Setting<Boolean> alertSusAir32 = sgAir.add(new BoolSetting.Builder()
+        .name("alert-sus-air-32")
+        .description("Say it and mark the chunk as disturbed when a 1.19 nether chunk has air below y 32 or above air-sus-above.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Integer> susAir1d12DetectTreshold = sgAir.add(new IntSetting.Builder()
+        .name("air-threshold-old-terrain")
+        .description("More air than this, high up and low down together, is old terrain rather than a disturbance: no mark then.")
+        .defaultValue(30)
+        .min(0)
+        .sliderMax(27)
+        .build()
+    );
+
+    private final Setting<Integer> susAirAboveY = sgAir.add(new IntSetting.Builder()
+        .name("air-sus-above")
+        .description("Air above this y counts as suspicious air.")
+        .defaultValue(120)
+        .sliderRange(0, 256)
+        .build()
+    );
+
+    private final Setting<List<Block>> edgeFilterBlocks = sgEdge.add(new BlockListSetting.Builder()
+        .name("edge-filter-blocks")
+        .description("Blocks the nether edge scan treats as air.")
+        .defaultValue(Blocks.POLISHED_BLACKSTONE, Blocks.POLISHED_BLACKSTONE_SLAB, Blocks.POLISHED_BLACKSTONE_WALL, Blocks.POLISHED_BLACKSTONE_BRICKS,
+            Blocks.POLISHED_BLACKSTONE_STAIRS, Blocks.POLISHED_BLACKSTONE_BUTTON, Blocks.POLISHED_BLACKSTONE_BRICK_SLAB, Blocks.POLISHED_BLACKSTONE_BRICK_WALL,
+            Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS, Blocks.CHISELED_POLISHED_BLACKSTONE, Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS, Blocks.GILDED_BLACKSTONE,
+            Blocks.POLISHED_BLACKSTONE_PRESSURE_PLATE, Blocks.BLACKSTONE_STAIRS, Blocks.BLACKSTONE_SLAB, Blocks.BLACKSTONE_WALL)
+        .build()
+    );
+
+    private final Setting<List<Block>> owFilterBlocks = sgEdge.add(new BlockListSetting.Builder()
+        .name("overworld-filter-blocks-inverted")
+        .description("The blocks the overworld edge scan compares: an edge counts where one of these differs across it.")
+        .build()
+    );
+
+    private final Setting<Integer> edgeLowerY = sgEdge.add(new IntSetting.Builder()
+        .name("edge-lower-y")
+        .description("The y the overworld edge scan starts at.")
+        .defaultValue(10)
+        .min(0)
+        .sliderMax(320)
+        .build()
+    );
+
+    private final Setting<Integer> edgeUpperY = sgEdge.add(new IntSetting.Builder()
+        .name("edge-upper-y")
+        .description("The y the overworld edge scan ends at.")
+        .defaultValue(120)
+        .min(0)
+        .sliderMax(320)
+        .build()
+    );
+
+    private final Setting<Boolean> advancedEdgeAnalysis = sgEdge.add(new BoolSetting.Builder()
+        .name("advancedEdgeAnalysis")
+        .description("In the nether, look for the largest connected stretch of air meeting solid across an edge instead of counting differing blocks.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Integer> largestEdgeAreaSizeThresh = sgEdge.add(new IntSetting.Builder()
+        .name("largestEdgeAreaSizeThresh")
+        .description("How many connected blocks that stretch needs to make the edge a phase trail.")
+        .defaultValue(120)
+        .min(0)
+        .sliderMax(320)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Integer> phaseChunkCutoff = sgEdge.add(new IntSetting.Builder()
+        .name("phase-chunk-cutoff")
+        .description("How many differing blocks across a chunk's edges, added up over its first two edge scans, make it a phase trail.")
+        .defaultValue(1500)
+        .min(0)
+        .sliderMax(10000)
+        .build()
+    );
+
+    //every goal chunk the analysis writes down is routine; the deep pass's findings are not
+    private final ChatLog chat = ChatLog.both(this);
 
     private ChunkDataManager chunkData;
 
@@ -193,7 +402,11 @@ public class ChunkAnalysis extends Module {
                 if (!isNewChunk(event.chunk())) {
                     //before putOldChunk: the check reads the neighbours' values and this chunk must
                     //not be among them yet
-                    if (!seen) checkRecentChunk(chunkPos);
+                    if (!seen) {
+                        checkRecentChunk(chunkPos);
+                        AreaAnalysis area = AreaAnalysis.get();
+                        if (area != null) area.checkRecentChunk(chunkPos);
+                    }
                     chunkData().putOldChunk(chunkPos, 1);
                 } else {
                     chunkData().putOldChunk(chunkPos, 0);
@@ -347,6 +560,7 @@ public class ChunkAnalysis extends Module {
 
         ArrayList<ChunkPos> processed = new ArrayList<>();
         int next = 0;
+        boolean deep = deepAnalysis();
 
         while (next < pending.size()) {
             if (budgeted && !processed.isEmpty() && System.nanoTime() > deadline) break;
@@ -360,6 +574,7 @@ public class ChunkAnalysis extends Module {
             }
 
             analyzeChunk(pos);
+            if (deep) deepAnalyze(pos);
             processed.add(pos);
         }
 
@@ -377,5 +592,410 @@ public class ChunkAnalysis extends Module {
         }
 
         for (ChunkPos pos : processed) clearSurroundingGoals(pos);
+
+        //the area scans read what the analysis above has just written, in an order of their own
+        AreaAnalysis area = AreaAnalysis.get();
+        if (area != null && area.isActive()) area.tick(mc.player.getChunkPos());
+    }
+
+    //=== the deep pass ========================================================================================
+
+    /** Whether any module that reads the deep pass is on. */
+    private boolean deepAnalysis() {
+        return active(PortalSkipDetector.class) || active(AreaAnalysis.class) || active(TrailFinder.class) || active(StashAlert.class);
+    }
+
+    private static boolean active(Class<? extends Module> type) {
+        Module module = Modules.get().get(type);
+        return module != null && module.isActive();
+    }
+
+    private boolean neighbourChunksLoaded(ChunkPos chunkPos) {
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                if (!mc.world.getChunkManager().isChunkLoaded(chunkPos.x + x, chunkPos.z + z)) return false;
+            }
+        }
+        return true;
+    }
+
+    //two blocks of the shaft analysis's ring have to match the block between them, all eight round
+    private static final int SIMILARITY_THRESHOLD = 8;
+    //the shaft analysis's height band
+    private static final int DUNGEON_LOWER_BOUND = 0;
+    private static final int DUNGEON_UPPER_BOUND = 80;
+
+    private final BlockPos.Mutable deepPos = new BlockPos.Mutable();
+    private final BlockPos.Mutable ringPos = new BlockPos.Mutable();
+
+    //the ring of eight around a column, clockwise from north
+    private static final int[][] RING = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+
+    /**
+     * The readings the alert modules and the area scans work from, one column at a time from the
+     * nether roof down: portals, the least gap between two spawnable blocks in any column (spawnless
+     * areas), pillars lying on their side, dug shafts, flowing lava low down, suspicious air, the
+     * blocks portal-skip-detector watches for, mansions and bastions -- and the edge scan for phase
+     * trails while trail-finder is on.
+     */
+    private void deepAnalyze(ChunkPos chunkPos) {
+        WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
+        if (chunk.isEmpty()) return;
+
+        ChunkDataManager chunkData = chunkData();
+        PortalSkipDetector detector = PortalSkipDetector.get();
+        TrailFinder finder = TrailFinder.get();
+        boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
+        boolean surroundingLoaded = neighbourChunksLoaded(chunkPos);
+        boolean oldChunk = chunkData.getOldChunk(chunkPos) == 1;
+        int terrainAge = chunkData.getTerrainAge(chunkPos);
+        int columnHeight = SCAN_CEILING - SCAN_FLOOR + 1;
+
+        int maxSpawnable = 0;
+        int minSpawnlessStretchInChunk = columnHeight;
+        int dungeonCandidatesMax = 0;
+        boolean dungeonSus = false;
+        List<BlockPos> lavaBelow32 = new ArrayList<>();
+        boolean hasAirBelow32 = false;
+        boolean hasAirAboveY = false;
+        int susAirCounter = 0;
+        boolean portalFound = false;
+        boolean susBlockFound = false;
+        int susPillars = 0;
+
+        //an unconfigured marker list is empty, and would otherwise "detect" its structure everywhere
+        List<Block> mansionLeft = new ArrayList<>(mansionBlocks.get());
+        boolean mansionConfigured = !mansionLeft.isEmpty();
+        List<Block> bastionLeft = new ArrayList<>(bastionBlocks.get());
+        boolean bastionConfigured = !bastionLeft.isEmpty();
+
+        boolean watchSusBlocks = detector.enabled(PortalSkipDetector.Indicator.SusBlocks);
+        boolean watchPillars = !filterSusInNewchunks.get() || oldChunk;
+
+        for (int x = chunkPos.getStartX(); x <= chunkPos.getEndX(); x++) {
+            for (int z = chunkPos.getStartZ(); z <= chunkPos.getEndZ(); z++) {
+                //local index by & 15: % keeps the sign on the negative side of the world
+                boolean borderColumn = (x & 15) == 0 || (x & 15) == 15 || (z & 15) == 0 || (z & 15) == 15;
+
+                int candidateCount = 0;
+                int spawnAirHeight = 0;
+                //the gap is measured between two spawnable blocks; a column with fewer than two has
+                //none and counts as spawnless over its whole height
+                int longestStretch = 0;
+                int stretch = 0;
+                boolean sawSpawnable = false;
+
+                for (int y = SCAN_CEILING; y >= SCAN_FLOOR; y--) {
+                    deepPos.set(x, y, z);
+                    BlockState state = chunk.getBlockState(deepPos);
+                    Block block = state.getBlock();
+
+                    if (block == Blocks.NETHER_PORTAL) portalFound = true;
+
+                    if (mansionConfigured) mansionLeft.remove(block);
+                    if (bastionConfigured) bastionLeft.remove(block);
+
+                    //a pillar lying on its side
+                    if (watchPillars && rotateableBlocks.get().contains(block) && state.contains(PillarBlock.AXIS)
+                        && state.get(PillarBlock.AXIS) != Direction.Axis.Y) {
+                        susPillars++;
+                    }
+
+                    //spawnable: a spawnable block with two blocks of room above it
+                    if (spawnableBlocks.get().contains(block)) {
+                        if (spawnAirHeight > 1) {
+                            maxSpawnable = Math.max(y + 1, maxSpawnable);
+                            if (sawSpawnable) longestStretch = Math.max(stretch, longestStretch);
+                            sawSpawnable = true;
+                            stretch = 0;
+                        } else {
+                            stretch++;
+                        }
+                        spawnAirHeight = 0;
+                    } else if (block == Blocks.AIR || nonSpawnPreventingBlocks.get().contains(block)) {
+                        spawnAirHeight++;
+                        stretch++;
+                    } else {
+                        spawnAirHeight = 0;
+                        stretch++;
+                    }
+
+                    //a dug and filled shaft: the same block stacked, with a ring of another one round it.
+                    //The ring crosses the chunk border on the outer columns, so only with the 3x3 loaded
+                    if (dungeonStashAnalysis.get() && (!borderColumn || surroundingLoaded) && y > DUNGEON_LOWER_BOUND && y < DUNGEON_UPPER_BOUND
+                        && !dungeonFilterBlocks.get().contains(block) && chunk.getBlockState(deepPos.up()).getBlock() == block) {
+                        if (shaftRing(x, y, z, block) >= SIMILARITY_THRESHOLD) candidateCount++;
+                    }
+
+                    if (state.getFluidState().getFluid() == Fluids.FLOWING_LAVA) {
+                        if (nether && y < 32) lavaBelow32.add(new BlockPos(x, y, z));
+                        if (flowAirBelowCheck.get() && y > SCAN_FLOOR && chunk.getBlockState(deepPos.down()).getBlock() == Blocks.AIR) {
+                            chunkData.putUnfinishedChunk(chunkPos, 1);
+                        }
+                    }
+
+                    if (nether && block == Blocks.AIR) {
+                        if (y < 32) {
+                            hasAirBelow32 = true;
+                            susAirCounter++;
+                        }
+                        if (y > susAirAboveY.get()) {
+                            hasAirAboveY = true;
+                            susAirCounter++;
+                        }
+                    }
+
+                    if (watchSusBlocks && detector.suspiciousBlocks.get().contains(block)) susBlockFound = true;
+                }
+
+                if (!sawSpawnable || longestStretch == 0) longestStretch = columnHeight;
+                minSpawnlessStretchInChunk = Math.min(minSpawnlessStretchInChunk, longestStretch);
+
+                if (candidateCount > dungeonEspMinCandidates.get()) {
+                    dungeonSus = true;
+                    dungeonCandidatesMax = Math.max(dungeonCandidatesMax, candidateCount);
+                }
+            }
+        }
+
+        //--- what the chunk came to ------------------------------------------------------------------------
+
+        if (portalFound) {
+            chunkData.putPortal(chunkPos, 1);
+            if (pingPortals.get()) Reactions.chime();
+            finder.pingOrDc(TrailFinder.Indicator.Portal, "Portal found", chunkPos);
+            if (PlayerUtils.getDimension() == Dimension.Overworld) finder.checkUnlinkedPortal(chunkPos);
+        }
+
+        if (susBlockFound) detector.pingOrDc(PortalSkipDetector.Indicator.SusBlocks, "Log off block found", chunkPos);
+
+        if (mansionConfigured && mansionLeft.isEmpty()) {
+            chat.important("[ChunkAnalysis] mansion detected at " + chunkPos);
+            chunkData.putHasStructure(chunkPos);
+        }
+
+        boolean hasBastion = bastionConfigured && bastionLeft.isEmpty();
+        if (!hasBastion) {
+            //as the old analysis had it: every chunk that is not a bastion gets this mark, which
+            //area-analysis's hidden-portal-spot reads as a disturbance
+            chunkData.putSuspiciousDungeon(chunkPos, 100);
+            if (susPillars > 0) detector.pingOrDc(PortalSkipDetector.Indicator.SusPillar, "Found sus pillar", chunkPos);
+        }
+
+        //no spawnable block anywhere in the chunk: the whole column is the gap
+        if (maxSpawnable == 0) minSpawnlessStretchInChunk = columnHeight;
+        chunkData.putLeastSpawnlessStretch(chunkPos, minSpawnlessStretchInChunk);
+
+        if (!filterSusInNewchunks.get() || oldChunk) {
+            if (dungeonSus) chunkData.putSuspiciousDungeon(chunkPos, dungeonCandidatesMax);
+
+            //flowing lava low down with lava over it and nowhere to spawn two above: lava somebody poured
+            if (!lavaBelow32.isEmpty() && checkSusLavaIn1d12.get() && detector.enabled(PortalSkipDetector.Indicator.SusLava)) {
+                for (BlockPos lava : lavaBelow32) {
+                    if (mc.world.getBlockState(lava.up()).getFluidState().getFluid() == Fluids.LAVA
+                        && !spawnableBlocks.get().contains(mc.world.getBlockState(lava.up(2)).getBlock())) {
+                        detector.pingOrDc(PortalSkipDetector.Indicator.SusLava, "Found sus lava", new ChunkPos(lava));
+                        break;
+                    }
+                }
+            }
+
+            //air where 1.19 nether has none -- unless there is so much of it that it is old ground
+            if (terrainAge == 2 && susAirCounter <= susAir1d12DetectTreshold.get() && alertSusAir32.get()) {
+                if (hasAirBelow32) {
+                    chat.important("[ChunkAnalysis] sus air below y 32 at " + chunkPos);
+                    chunkData.putSuspiciousDungeon(chunkPos, 19);
+                }
+                if (hasAirAboveY) {
+                    chat.important("[ChunkAnalysis] sus air above y " + susAirAboveY.get() + " at " + chunkPos);
+                    chunkData.putSuspiciousDungeon(chunkPos, 20);
+                }
+            }
+        }
+
+        if (finder.isActive()) searchEdges(chunkPos, chunk);
+    }
+
+    //how many of the eight blocks round a shaft block differ from it and match their clockwise neighbour
+    private int shaftRing(int x, int y, int z, Block center) {
+        Block[] ring = new Block[8];
+        for (int i = 0; i < 8; i++) {
+            //through the world, not the chunk: a neighbour outside would wrap to the far side of it
+            ring[i] = mc.world.getBlockState(ringPos.set(x + RING[i][0], y, z + RING[i][1])).getBlock();
+        }
+
+        int similarities = 0;
+        for (int i = 0; i < 8; i++) {
+            Block b = ring[i];
+            if (b != Blocks.AIR && b != center && b == ring[(i + 1) % 8]) similarities++;
+        }
+        return similarities;
+    }
+
+    //--- the edge scan: phase trails --------------------------------------------------------------------------
+
+    //what each chunk's edges have added up to over its first two scans, and how often it was scanned;
+    //this session only
+    private final Map<ChunkPos, Integer> edgeIndicators = new HashMap<>();
+    private final Map<ChunkPos, Integer> edgeScanCalls = new HashMap<>();
+    //how far round a phase chunk 1.12 ground is looked for before it counts: old ground explains it
+    private static final int EDGE_CHUNK_FILTER_RADIUS = 1;
+    //what the advanced scan writes onto a chunk it finds, past any cutoff
+    private static final int EDGE_DEFINITE = 99999;
+
+    private final BlockPos.Mutable edgePos1 = new BlockPos.Mutable();
+    private final BlockPos.Mutable edgePos2 = new BlockPos.Mutable();
+
+    private void searchEdges(ChunkPos chunkPos, WorldChunk chunk) {
+        if (edgeScanCalls.getOrDefault(chunkPos, 0) >= 4) return;
+
+        for (int[] side : new int[][]{{1, 0}, {-1, 0}, {0, -1}, {0, 1}}) {
+            int nx = chunkPos.x + side[0];
+            int nz = chunkPos.z + side[1];
+            //an unloaded neighbour comes back as the empty chunk at (0,0)
+            if (!mc.world.getChunkManager().isChunkLoaded(nx, nz)) continue;
+
+            WorldChunk neighbour = mc.world.getChunk(nx, nz);
+            boolean lr = side[0] != 0;
+            WorldChunk first = side[0] > 0 || side[1] > 0 ? chunk : neighbour;
+            WorldChunk second = first == chunk ? neighbour : chunk;
+
+            addEdgeIndicatorValues(first.getPos(), second.getPos(), scanEdge(first, second, lr));
+        }
+    }
+
+    private void addEdgeIndicatorValues(ChunkPos chunk1, ChunkPos chunk2, int indicators) {
+        for (ChunkPos chunk : new ChunkPos[]{chunk1, chunk2}) {
+            int calls = edgeScanCalls.getOrDefault(chunk, 0);
+            if (calls >= 2) continue;
+
+            int total = edgeIndicators.getOrDefault(chunk, 0) + indicators;
+            edgeIndicators.put(chunk, total);
+            edgeScanCalls.put(chunk, calls + 1);
+
+            if (total > phaseChunkCutoff.get() && noOldGroundAround(chunk)) {
+                chunkData().putPhaseGoal(chunk, 1);
+                TrailFinder.get().pingOrDc(TrailFinder.Indicator.PhaseTrail, "Phase trail found", chunk);
+            }
+        }
+    }
+
+    private boolean noOldGroundAround(ChunkPos pos) {
+        int r = EDGE_CHUNK_FILTER_RADIUS;
+        for (int x = -r; x <= r; x++) {
+            for (int z = -r; z <= r; z++) {
+                if (chunkData().getTerrainAge(new ChunkPos(pos.x + x, pos.z + z)) < 2) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean airLike(Block b) {
+        return b == Blocks.AIR || b == Blocks.CAVE_AIR || b == Blocks.LAVA;
+    }
+
+    /**
+     * How many blocks differ across the edge between two chunks side by side (lr: along x, else
+     * along z). In the nether the edge-filter-blocks count as air; with advancedEdgeAnalysis the
+     * largest connected stretch where air meets solid across the edge is measured instead. In the
+     * overworld only differences involving overworld-filter-blocks-inverted count.
+     */
+    private int scanEdge(WorldChunk leftOrUp, WorldChunk rightOrDown, boolean lr) {
+        int count = 0;
+        Set<BlockPos> candidates = new HashSet<>();
+        boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
+        List<Block> filter = edgeFilterBlocks.get();
+        List<Block> owFilter = owFilterBlocks.get();
+        List<Block> bastion = bastionBlocks.get();
+
+        int slice1 = lr ? leftOrUp.getPos().getEndX() : leftOrUp.getPos().getEndZ();
+        int slice2 = lr ? rightOrDown.getPos().getStartX() : rightOrDown.getPos().getStartZ();
+        int alongStart = lr ? leftOrUp.getPos().getStartZ() : leftOrUp.getPos().getStartX();
+        int lower = nether ? 14 : edgeLowerY.get();
+        int upper = nether ? 120 : edgeUpperY.get();
+
+        for (int along = alongStart; along < alongStart + 16; along++) {
+            for (int y = lower; y < upper; y++) {
+                if (lr) {
+                    edgePos1.set(slice1, y, along);
+                    edgePos2.set(slice2, y, along);
+                } else {
+                    edgePos1.set(along, y, slice1);
+                    edgePos2.set(along, y, slice2);
+                }
+
+                Block b1 = leftOrUp.getBlockState(edgePos1).getBlock();
+                Block b2 = rightOrDown.getBlockState(edgePos2).getBlock();
+
+                if (!nether) {
+                    if ((owFilter.contains(b1) || owFilter.contains(b2)) && b1 != b2) count++;
+                } else if (advancedEdgeAnalysis.get()) {
+                    boolean skip = b1 == Blocks.VOID_AIR || b2 == Blocks.VOID_AIR || bastion.contains(b1) || bastion.contains(b2)
+                        || b1 == Blocks.NETHER_BRICKS || b2 == Blocks.NETHER_BRICKS;
+                    if (!skip && airLike(b1) != airLike(b2)) candidates.add(edgePos1.toImmutable());
+                } else {
+                    if (filter.contains(b1)) b1 = Blocks.AIR;
+                    if (filter.contains(b2)) b2 = Blocks.AIR;
+                    if (b1 != b2) count++;
+                }
+            }
+        }
+
+        if (!candidates.isEmpty() && largestConnectedVolume(candidates) > largestEdgeAreaSizeThresh.get()) {
+            //past any cutoff: the next scan of the chunk makes it a phase trail
+            edgeIndicators.put(leftOrUp.getPos(), EDGE_DEFINITE);
+            chunkData().putPhaseGoal(leftOrUp.getPos(), 1);
+        }
+
+        return count;
+    }
+
+    //the size of the largest 6-way connected group of positions
+    private static int largestConnectedVolume(Set<BlockPos> positions) {
+        Set<BlockPos> visited = new HashSet<>();
+        int largest = 0;
+
+        for (BlockPos start : positions) {
+            if (!visited.add(start)) continue;
+
+            int size = 0;
+            ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+            queue.add(start);
+
+            while (!queue.isEmpty()) {
+                BlockPos current = queue.poll();
+                size++;
+                for (Direction dir : Direction.values()) {
+                    BlockPos neighbour = current.offset(dir);
+                    if (positions.contains(neighbour) && visited.add(neighbour)) queue.add(neighbour);
+                }
+            }
+
+            largest = Math.max(largest, size);
+        }
+
+        return largest;
+    }
+
+    //--- block updates: ground still flowing -------------------------------------------------------------------
+
+    @EventHandler
+    private void onReadPacket(PacketEvent.Receive event) {
+        if (mc.world == null || !deepAnalysis()) return;
+
+        if (event.packet instanceof ChunkDeltaUpdateS2CPacket packet) {
+            packet.visitUpdates((pos, state) -> blockUpdate(pos, state.getBlock()));
+        } else if (event.packet instanceof BlockUpdateS2CPacket packet) {
+            blockUpdate(packet.getPos(), packet.getState().getBlock());
+        }
+    }
+
+    private void blockUpdate(BlockPos pos, Block block) {
+        if (newChunkBlocks.get().contains(block)) chunkData().putUnfinishedChunk(new ChunkPos(pos), 1);
+
+        if (alertBlocks.get().contains(block)) {
+            chunkData().putUnfinishedChunk(new ChunkPos(pos), 1);
+            chat.important("[ChunkAnalysis] block update received: " + block.getName().getString() + " at " + pos.toShortString());
+        }
     }
 }

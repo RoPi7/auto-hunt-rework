@@ -52,6 +52,20 @@ final class BaritoneBridge {
         return baritone.getCustomGoalProcess().isActive() || baritone.getPathingBehavior().isPathing();
     }
 
+    static boolean isPathing() {
+        return baritone().getPathingBehavior().isPathing();
+    }
+
+    static void getToBlock(net.minecraft.block.Block block) {
+        IBaritone baritone = baritone();
+        baritone.getPathingBehavior().cancelEverything();
+        baritone.getGetToBlockProcess().getToBlock(block);
+    }
+
+    static boolean getToBlockActive() {
+        return baritone().getGetToBlockProcess().isActive();
+    }
+
     private static Goal goal(Pathing.Target target) {
         return switch (target) {
             case Pathing.XZ t -> new GoalXZ(t.x(), t.z());
