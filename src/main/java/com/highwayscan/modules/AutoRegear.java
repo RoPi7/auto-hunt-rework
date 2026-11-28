@@ -55,6 +55,7 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
@@ -319,6 +320,9 @@ public class AutoRegear extends Module {
         currentlyRegearing = true;
         exchangingInventory = false;
         echestPos = null;
+        echestPlacedBelow = false;
+        midairPlaceTries = 0;
+        landingTicks = 0;
         shulkerPos = null;
         shulkerSpot = null;
         standSpot = null;
@@ -458,14 +462,151 @@ public class AutoRegear extends Module {
         return false;
     }
 
-    //down first: the glide ends and the account lands before anything is placed
+    //--- step 0: down, or stopped in the air --------------------------------------------------------------------
+
+    //The midair brake (the old MidairBrake module): a steep pitch that kills the glide's forward
+    //speed, the yaw turned towards the centre of the column the account is over, and "stopped" once
+    //it has. The old module's settings, as constants: the horizontal speed below which the account
+    //counts as stopped, the vertical one (signed: sinking is what the brake does, this only catches
+    //an account still climbing), the pitch held, and the most yaw corrected in a tick
+    private static final double BRAKE_STOPPED_HORIZONTAL = 0.08;
+    private static final double BRAKE_STOPPED_VERTICAL = 0.15;
+    private static final float BRAKE_PITCH = -80;
+    private static final float BRAKE_TURN_PER_TICK = 45;
+
+    //how often the ender chest is air-placed under a braked account before the regear is given up,
+    //and how long the account may take to come down onto it
+    private static final int MIDAIR_PLACE_TRIES = 3;
+    private static final int MIDAIR_LANDING_TICKS = 60;
+
+    //whether the ender chest went down under the airborne account, the tries so far, and how long
+    //it has been coming down onto it
+    private boolean echestPlacedBelow = false;
+    private int midairPlaceTries = 0;
+    private int landingTicks = 0;
+
+    /**
+     * Whether the regear brakes in the air instead of closing the glide: gliding, with highway-scan
+     * not running. On the highway the bounce is a block or two off the road and the glide is simply
+     * closed; anywhere else -- the trail follower's flights, a flight by hand -- closing it high up is
+     * a fall.
+     */
+    private boolean brakingMidair() {
+        HighwayScan hunt = Modules.get().get(HighwayScan.class);
+        return mc.player.isGliding() && (hunt == null || !hunt.isActive());
+    }
+
+    /** Whether the brake has the account slow enough to place the ender chest under it. */
+    private boolean brakeStopped() {
+        Vec3d velocity = mc.player.getVelocity();
+        return Math.hypot(velocity.x, velocity.z) < BRAKE_STOPPED_HORIZONTAL && velocity.y < BRAKE_STOPPED_VERTICAL;
+    }
+
+    /**
+     * The brake's attitude, held every tick (not on the step's tick delay, or the aim cannot follow
+     * the drift): BRAKE_PITCH, and the yaw turned towards the centre of the block column the account
+     * is over by at most BRAKE_TURN_PER_TICK. Math.floor, not a remainder, for the column: these
+     * accounts work at negative coordinates, where a remainder measures from the wrong edge.
+     */
+    private void holdBrake() {
+        mc.player.setPitch(BRAKE_PITCH);
+
+        double toCentreX = Math.floor(mc.player.getX()) + 0.5 - mc.player.getX();
+        double toCentreZ = Math.floor(mc.player.getZ()) + 0.5 - mc.player.getZ();
+
+        //dead centre: no direction to aim in
+        if (Math.abs(toCentreX) < 1e-4 && Math.abs(toCentreZ) < 1e-4) return;
+
+        float targetYaw = (float) Math.toDegrees(Math.atan2(-toCentreX, toCentreZ));
+        float correction = MathHelper.wrapDegrees(targetYaw - mc.player.getYaw());
+        if (Math.abs(correction) > BRAKE_TURN_PER_TICK) correction = Math.copySign(BRAKE_TURN_PER_TICK, correction);
+
+        mc.player.setYaw(mc.player.getYaw() + correction);
+    }
+
+    /**
+     * Down first. On the ground the regear goes on; gliding under highway-scan the glide is closed
+     * and the account lands on the road; gliding anywhere else the brake runs until the account has
+     * stopped, and the ender chest is air-placed two blocks under its feet for it to come down onto
+     * -- or, with something already there, the glide is closed over the ground just below.
+     */
     private boolean regearStep0() {
         if (mc.player.isOnGround()) {
             currentStep = 1;
             return true;
         }
 
-        if (mc.player.isGliding()) mc.player.stopGliding();
+        if (!mc.player.isGliding()) return false;   //falling or jumping: it comes down by itself
+
+        if (!brakingMidair()) {
+            mc.player.stopGliding();
+            return false;
+        }
+
+        if (!brakeStopped()) return false;
+
+        BlockPos below = mc.player.getBlockPos().down(2);
+        if (!treatedAsAir(below)) {
+            chat.debug("Regear: braked just over the ground -- closing the glide and landing");
+            mc.player.stopGliding();
+            return false;
+        }
+
+        return placeEchestMidair(below);
+    }
+
+    /** The ender chest air-placed under the braked account; step 2 then waits for it to land on it. */
+    private boolean placeEchestMidair(BlockPos pos) {
+        FindItemResult found = InvUtils.find(Items.ENDER_CHEST);
+        if (!found.found()) {
+            disconnect("Regear: no ender chest found");
+            return false;
+        }
+
+        if (++midairPlaceTries > MIDAIR_PLACE_TRIES) {
+            chat.important("Regear: the ender chest would not go down under the account in " + MIDAIR_PLACE_TRIES + " tries -- giving up this regear");
+            giveUp();
+            return false;
+        }
+
+        int slot = found.slot();
+        if (!found.isHotbar()) {
+            slot = spareHotbarSlot();
+            InvUtils.move().from(found.slot()).toHotbar(slot);
+        }
+
+        chat.debug("Regear: braked in the air -- ender chest under the account at " + pos.toShortString() + " (try " + midairPlaceTries + ")");
+        ProjectileShield.airPlace(mc, pos, new FindItemResult(slot, mc.player.getInventory().getStack(slot).getCount()));
+
+        echestPos = pos;
+        echestPlacedBelow = true;
+        landingTicks = 0;
+        currentStep = 2;
+        echestPlaceDelay = 0;
+        return true;
+    }
+
+    /**
+     * A chest placed under the airborne account: false while the account is still coming down onto
+     * it. A chest that never appeared, or an account that came down beside it, goes back to the brake.
+     */
+    private boolean landedOnMidairEchest() {
+        if (!echestPlacedBelow) return true;
+
+        if (mc.player.isOnGround()) {
+            echestPlacedBelow = false;
+            return true;
+        }
+
+        boolean chestThere = mc.world.getBlockState(echestPos).isOf(Blocks.ENDER_CHEST);
+
+        if (++landingTicks > MIDAIR_LANDING_TICKS || (landingTicks > 10 && !chestThere)) {
+            chat.debug("Regear: " + (chestThere ? "not down on the ender chest in " + (MIDAIR_LANDING_TICKS / 20) + "s" : "no ender chest where it was placed") + " -- braking again");
+            echestPlacedBelow = false;
+            echestPos = null;
+            currentStep = 0;
+        }
+
         return false;
     }
 
@@ -664,6 +805,8 @@ public class AutoRegear extends Module {
     private int echestPlaceDelay = 0;
 
     private boolean regearStep2() {
+        if (!landedOnMidairEchest()) return false;
+
         if (echestPos == null) {
             currentStep = 1;
             return false;
@@ -2003,6 +2146,9 @@ public class AutoRegear extends Module {
             giveUp();
             return;
         }
+
+        //the brake's attitude every tick, not on the step's delay, so the aim follows the drift
+        if (currentStep == 0 && brakingMidair()) holdBrake();
 
         if (mobPause()) return;
 

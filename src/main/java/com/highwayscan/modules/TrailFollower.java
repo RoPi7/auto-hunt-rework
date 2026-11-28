@@ -121,7 +121,7 @@ public class TrailFollower extends Module {
     //how long Baritone's elytra process may stay idle before it is asked again for the same goal
     private static final int ELYTRA_RESTART_TICKS = 40;
 
-    //the glide down before a regear or an elytra swap, which must not start in the air
+    //the glide down before an elytra swap, which must not happen in the air
     private static final float LANDING_PITCH = 30;
 
     // General
@@ -570,7 +570,7 @@ public class TrailFollower extends Module {
 
     public final Setting<Boolean> refillOnEmpty = sgSupplies.add(new BoolSetting.Builder()
         .name("refill-on-empty")
-        .description("Regear from the ender chest when the account is short of something AutoRegear says it has to carry, or of firework rockets: both flights burn them. The account lands first. One regear per shortage.")
+        .description("Regear from the ender chest when the account is short of something AutoRegear says it has to carry, or of firework rockets: both flights burn them. Started in the air, AutoRegear brakes and puts its ender chest under the account. One regear per shortage.")
         .defaultValue(true)
         .build()
     );
@@ -1071,7 +1071,7 @@ public class TrailFollower extends Module {
             portalTicks = 0;
         }
 
-        //a landing for a regear or an elytra swap has the account until it stands
+        //a landing for an elytra swap has the account until it stands
         if (landingFor != null) {
             tickLanding();
             return;
@@ -1888,7 +1888,7 @@ public class TrailFollower extends Module {
         chat.debug("[TrailFollower] unstuck walk over -- taking off again");
     }
 
-    //--- landing for a regear or an elytra swap ------------------------------------------------------------------
+    //--- landing for an elytra swap ------------------------------------------------------------------------------
 
     //what the landing is for, or null when there is none
     private String landingFor = null;
@@ -1925,7 +1925,8 @@ public class TrailFollower extends Module {
     /**
      * Rockets brought into the hotbar, a worn elytra swapped once the account stands, and when the
      * account is short of something -- AutoRegear's regear-items, food with its regear-food, or
-     * firework rockets -- one regear with refill-on-empty, after a landing; the logoff of
+     * firework rockets -- one regear with refill-on-empty, in the air or not (AutoRegear's midair
+     * brake stops the account and puts the ender chest under it); the logoff of
      * log-off-when-unsupplied when nothing can be done. False when the tick is over.
      */
     private boolean keepSupplied() {
@@ -1973,9 +1974,7 @@ public class TrailFollower extends Module {
             && tickCounter > lastRocketAt + REGEAR_DELAY_AFTER_ROCKET;
 
         if (canRegear) {
-            //a regear starts on the ground: it stops the glide at once, wherever the account is
-            if (!onGroundFor("a regear (short of " + what + ")")) return true;
-
+            //started in the air too: AutoRegear brakes and puts its ender chest under the account
             regearTried = true;
             shortageTicks = 0;
             chat.important("[TrailFollower] short of " + what + " -- regearing");

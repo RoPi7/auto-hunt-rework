@@ -161,13 +161,24 @@ decides; in between it flies.
   mechanics are not ported.
 - **Supplies**: as highway-scan -- AutoRegear's needs, plus firework rockets (both flights burn them;
   put them on `regear-items` so the regear fetches them) -- with `refill-on-empty` and
-  `log-off-when-unsupplied`. A regear and an elytra swap must not start in the air, so the follower
-  first glides down at pitch 30 and lands. Nothing of it in the end.
+  `log-off-when-unsupplied`. A regear may start in the air: AutoRegear's midair brake stops the
+  account and puts the ender chest under it. An elytra swap may not, so for that the follower first
+  glides down at pitch 30 and lands. Nothing of it in the end.
 - Not ported: explore areas, skip goals and trail centres, phase trails, packet areas, the priority
   system, MakePortal and the home dimension, the portal errand; their data is not in this addon.
 
 ### AutoRegear
 
+- **Midair brake**: a regear that starts while the account glides, with `highway-scan` not running
+  (the trail follower's flights, a flight by hand), does not close the glide -- high up that is a
+  fall. It brakes instead: pitch -80 and the yaw turned towards the centre of the block column below,
+  by at most 45 degrees a tick, held every tick until the horizontal speed is under 0.08 and the
+  account is no longer climbing (vertical speed under 0.15). Then the ender chest is air-placed two
+  blocks under its feet and the account comes down onto it; the regear goes on from there. With
+  something already two blocks down the glide is simply closed over it. A chest that does not appear,
+  or no landing on it within three seconds, brakes again; three placements without a landing give the
+  regear up. Under `highway-scan` the glide is closed at once, as before: the bounce is a block or two
+  off the road. The old midair-brake module's settings are constants here.
 - `excluded-shulkers`: shulker box colours that are never taken; every other colour is a
   candidate.
 - `regear-items`: what the account has to carry; HighwayScan's shortage checks go by this list and
