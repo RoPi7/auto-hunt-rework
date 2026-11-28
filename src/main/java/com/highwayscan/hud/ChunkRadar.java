@@ -6,7 +6,10 @@ import com.highwayscan.data.ChunkPosSerializable;
 import com.highwayscan.data.RegionPos;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.HighwayScan;
+import com.highwayscan.modules.ChunkAnalysis;
 import com.highwayscan.modules.ChunkDataManager;
+import com.highwayscan.modules.PortalSkipDetector;
+import meteordevelopment.meteorclient.settings.IntSetting;
 import com.highwayscan.modules.NetherHighways;
 import com.highwayscan.modules.TrailFollower;
 import meteordevelopment.meteorclient.settings.BoolSetting;
@@ -276,6 +279,528 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    //--- the deep analysis's layers: what portal-skip-detector, area-analysis, entity-analysis,
+    //trail-finder and hiding-spot-finder work from. Nothing to draw unless those run ----------------------
+
+    private final SettingGroup sgAnalysis = settings.createGroup("Analysis");
+    private final SettingGroup sgAnalysisColors = settings.createGroup("Analysis colors");
+
+    //the gap at which a chunk counts as wholly spawnless, for the suspicion level's stretch
+    private static final double TERRAIN_MAX_SPAWNLESS_STRETCH = 60;
+    //area-analysis's flow simulation radius
+    private static final int FLOW_RADIUS = 6;
+
+    private final Setting<Boolean> renderOnNewChunks = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-on-newchunks")
+        .description("Draw the flow-free centres, the counted chunks, still-flowing chunks, floor items, mobs on lava and spawnless areas on chunks generated for the account too; off, only on chunks that were already loaded.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderLeastSpawnlessStretch = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-spawnless-gap")
+        .description("Shows the least gap between two spawnable blocks in any column of the chunk, in the nether: the more opaque, the larger; past spawn-gap-threshold in the above-threshold colour.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Double> spawnlessStretchMult = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("spawnless-gap-multiplier")
+        .description("Make the spawnless gap more visible: its opacity is the gap times this.")
+        .defaultValue(1.889706)
+        .min(0)
+        .sliderMax(20)
+        .build()
+    );
+
+    private final Setting<Integer> spawnGapThreshold = sgAnalysis.add(new IntSetting.Builder()
+        .name("spawn-gap-threshold")
+        .description("A gap above this is drawn in the above-threshold colour.")
+        .defaultValue(64)
+        .sliderMax(128)
+        .build()
+    );
+
+    private final Setting<Boolean> renderOwnTrail = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-own-trail")
+        .description("Marks the ground the account itself has been over: the diamond of chunks within two of every chunk it has moved through, kept in the regions (hiding-spot-finder reads it).")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Boolean> renderTrailCenters1d12 = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-trail-centers-1-12")
+        .description("Marks the middles of large 1.12 or older areas.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderTrailCenters = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-trail-centers")
+        .description("Marks the middles of large loaded areas, in the nether.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderFlowAreaCenters = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-flow-area-centers")
+        .description("Marks the middles of large flow-free areas.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderPacketAreaCenters = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-packet-area-centers")
+        .description("Marks the middles of large loaded areas.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderEdges = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-edges")
+        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up (while trail-finder is on): for phase trails and similar.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Integer> edgeCutoff = sgAnalysis.add(new IntSetting.Builder()
+        .name("edge-cutoff")
+        .description("Do not render edges below this value.")
+        .defaultValue(1761)
+        .min(0)
+        .sliderMax(2000)
+        .build()
+    );
+
+    private final Setting<Double> edgeMult = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("edge-multiplier")
+        .description("Make edges more visible: their opacity is the value times this.")
+        .defaultValue(0.082)
+        .min(0)
+        .sliderMax(20)
+        .build()
+    );
+
+    private final Setting<Boolean> renderMobRadius = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-seen-maxdist")
+        .description("Shows the chunks entity-analysis has had within its seen distance: their mobs are counted and spread.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderMobsCons = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-mob-halo")
+        .description("Shows the mob counts spread over the chunks round them: more opaque the more there are, then in the three level colours past the three thresholds.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Integer> mobHaloLv1Threshold = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-halo-lv1-thresh")
+        .description("Above this the halo is drawn in its first level colour.")
+        .defaultValue(67)
+        .min(0)
+        .sliderMax(128)
+        .build()
+    );
+
+    private final Setting<Integer> mobHaloLv2Threshold = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-halo-lv2-thresh")
+        .description("Above this the halo is drawn in its second level colour.")
+        .defaultValue(68)
+        .min(0)
+        .sliderMax(128)
+        .build()
+    );
+
+    private final Setting<Integer> mobHaloLv3Threshold = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-halo-lv3-thresh")
+        .description("Above this the halo is drawn in its third level colour, on top of the other mob layers.")
+        .defaultValue(108)
+        .min(0)
+        .sliderMax(200)
+        .build()
+    );
+
+    private final Setting<Integer> mobCountConsMultiplier = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-halo-multiplier")
+        .description("Below the first threshold, the halo's opacity is the spread count times this, plus mob-halo-offset.")
+        .defaultValue(70)
+        .min(0)
+        .sliderMax(128)
+        .build()
+    );
+
+    private final Setting<Integer> mobCountConsOffset = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-halo-offset")
+        .description("Added to the halo's opacity below the first threshold.")
+        .defaultValue(70)
+        .min(0)
+        .sliderMax(128)
+        .build()
+    );
+
+    private final Setting<Boolean> renderMobs = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-mobs")
+        .description("Shows the weighed mob count of each chunk: more opaque the more there are.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Integer> mobCutoff = sgAnalysis.add(new IntSetting.Builder()
+        .name("mob-cutoff")
+        .description("Do not render a mob count at or below this value.")
+        .defaultValue(0)
+        .min(0)
+        .sliderMax(200)
+        .build()
+    );
+
+    private final Setting<Double> mobMult = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("mob-multiplier")
+        .description("Make the mob count more visible: its opacity is the count times this.")
+        .defaultValue(50.0)
+        .min(0)
+        .sliderMax(100)
+        .build()
+    );
+
+    private final Setting<Boolean> renderUnfinished = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-unfinished-chunks")
+        .description("Shows chunks with lava or water still flowing.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderSusLvl = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-sus-lvl")
+        .description("Shows portal-skip-detector's suspicion level: the chunk's own level, stretched for how spawnless its ground is (terrainMobWeight), plus the weight of the closed rings round it, in six colours by the five thresholds. A chunk in or beside a portal is never drawn very or extremely suspicious.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Double> terrainMobWeight = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("terrainMobWeight")
+        .description("How much a spawnless chunk's level is stretched: the level is divided by 1 - (gap / 60, at most 0.99) times this. 0 leaves it as it is.")
+        .defaultValue(0.0)
+        .min(0)
+        .sliderMax(1)
+        .build()
+    );
+
+    private final Setting<Double> extremeSusThreshold = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("extremeSusThreshold")
+        .description("A chunk over this reads extremely suspicious -- portal-skip-detector's extremely-high-sus-lvl threshold.")
+        .defaultValue(250.0)
+        .sliderMax(400)
+        .build()
+    );
+
+    private final Setting<Double> verySusThreshold = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("verySusThreshold")
+        .description("A chunk over this reads very suspicious.")
+        .defaultValue(146.0)
+        .sliderMax(200)
+        .build()
+    );
+
+    private final Setting<Double> mediumSusThreshold = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("mediumSusThreshold")
+        .description("A chunk over this reads medium suspicious.")
+        .defaultValue(68.0)
+        .sliderMax(100)
+        .build()
+    );
+
+    private final Setting<Double> somewhatSusThreshold = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("somewhatSusThreshold")
+        .description("A chunk over this reads somewhat suspicious; also what a chunk of a ring has to be over for the ring to count here.")
+        .defaultValue(2)
+        .sliderMax(100)
+        .build()
+    );
+
+    private final Setting<Double> notSusThreshold = sgAnalysis.add(new DoubleSetting.Builder()
+        .name("notSusThreshold")
+        .description("A chunk over this reads not suspicious; at or below it, decidedly not.")
+        .defaultValue(0.0)
+        .sliderMax(100)
+        .build()
+    );
+
+    private final Setting<Boolean> renderFloorItems = sgAnalysis.add(new BoolSetting.Builder()
+        .name("renderFloorItems")
+        .description("Shows chunks with items lying on the floor.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderOnLavaEntities = sgAnalysis.add(new BoolSetting.Builder()
+        .name("renderOnLavaEntities")
+        .description("Shows chunks with mobs seen in or on lava.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderD12AreaCenters = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-1-12-area-centers")
+        .description("Shows the middles of large 1.12 areas.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderSpawnlessAreas = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-spawnless-areas")
+        .description("Shows spawnless areas: lots of room where a portal could be hidden without spawning many mobs.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderSuspiciousDungeons = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-suspicious-dungeons")
+        .description("Shows chunks with something suspicious in them: cave disturbances, suspicious air, mob clusters, high striders, odd entities, rockets, suspicious minecarts.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderPortals = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-portals")
+        .description("Shows chunks with a nether portal in them.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderPhaseTrails = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-phase-trails")
+        .description("Shows the phase trail chunks trail-finder's edge scan found.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderFlowSimulationRadius = sgAnalysis.add(new BoolSetting.Builder()
+        .name("renderFlowSimulationRadius")
+        .description("Shades the square of area-analysis's flow simulation radius (6 chunks) around the account.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<SettingColor> spawnGapColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("spawnless-gap-color")
+        .description("Color of the spawn gap.")
+        .defaultValue(new SettingColor(5, 0, 173, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> spawnGapColor1d12 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("spawnless-gap-color-1-12")
+        .description("Color of the spawn gap in 1.12 chunks.")
+        .defaultValue(new SettingColor(1, 150, 21, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> spawnlessGapThresholdColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("spawnless-gap-color-above-threshold")
+        .description("Color of the spawn gap if large.")
+        .defaultValue(new SettingColor(9, 64, 124, 139))
+        .build()
+    );
+
+    private final Setting<SettingColor> spawnlessGapThresholdColor1d12 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("spawnless-gap-color-above-threshold-1-12")
+        .description("Color of the spawn gap if large in 1.12 terrain.")
+        .defaultValue(new SettingColor(103, 213, 147, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> ownTrailColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("own-trail-color")
+        .description("Color of the ground the account has been over itself.")
+        .defaultValue(new SettingColor(255, 255, 255, 45))
+        .build()
+    );
+
+    private final Setting<SettingColor> trailCenterColor1d12 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("trail-center-color/1/12")
+        .description("Color of 1.12 trail centers.")
+        .defaultValue(new SettingColor(0, 197, 65, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> trailCenterColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("trail-center-color")
+        .description("Color of trail centers.")
+        .defaultValue(new SettingColor(115, 114, 73, 50))
+        .build()
+    );
+
+    private final Setting<SettingColor> flowAreaCenterColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("flow-area-center-color")
+        .description("Color of large flow-free area centers.")
+        .defaultValue(new SettingColor(162, 4, 126, 168))
+        .build()
+    );
+
+    private final Setting<SettingColor> packetAreaCenterColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("packet-area-center-color")
+        .description("Color of large loaded area centers.")
+        .defaultValue(new SettingColor(110, 208, 207, 171))
+        .build()
+    );
+
+    private final Setting<SettingColor> edgeColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("edge-color")
+        .description("Color of the edges.")
+        .defaultValue(new SettingColor(59, 228, 0, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobRadiusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-radius-color")
+        .description("Color of the chunks entity-analysis has had within its seen distance.")
+        .defaultValue(new SettingColor(200, 163, 163, 91))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobConsColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-halo-color")
+        .description("Color of the mob halo.")
+        .defaultValue(new SettingColor(255, 255, 255, 0))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobConsColorLv1 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-halo-color-lv1")
+        .description("Color of the mob halo for many mobs.")
+        .defaultValue(new SettingColor(210, 0, 216, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobConsColorLv2 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-halo-color-lv2")
+        .description("Color of the mob halo for very many mobs.")
+        .defaultValue(new SettingColor(141, 15, 247, 160))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobConsColorLv3 = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-halo-color-lv3")
+        .description("Color of the mob halo for extraordinarily many mobs.")
+        .defaultValue(new SettingColor(255, 0, 208, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> mobColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mob-color")
+        .description("Color of the mob count.")
+        .defaultValue(new SettingColor(45, 255, 0, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> unfinishedChunkColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("unfinished-chunk-color")
+        .description("Color of chunks with lava or water still flowing.")
+        .defaultValue(new SettingColor(0, 148, 184, 163))
+        .build()
+    );
+
+    private final Setting<SettingColor> extremeSusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("extremeSusColor")
+        .description("Color of a chunk over extremeSusThreshold.")
+        .defaultValue(new SettingColor(255, 140, 0, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> verySusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("verySusColor")
+        .description("Color of a chunk over verySusThreshold.")
+        .defaultValue(new SettingColor(255, 0, 229, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> mediumSusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("mediumSusColor")
+        .description("Color of a chunk over mediumSusThreshold.")
+        .defaultValue(new SettingColor(158, 19, 204, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> somewhatSusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("somewhatSusColor")
+        .description("Color of a chunk over somewhatSusThreshold.")
+        .defaultValue(new SettingColor(255, 208, 0, 115))
+        .build()
+    );
+
+    private final Setting<SettingColor> notSusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("notSusColor")
+        .description("Color of a chunk over notSusThreshold.")
+        .defaultValue(new SettingColor(131, 87, 44, 115))
+        .build()
+    );
+
+    private final Setting<SettingColor> decidedlyNotSusColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("decidedlyNotSusColor")
+        .description("Color of a chunk at or below notSusThreshold.")
+        .defaultValue(new SettingColor(24, 25, 186, 105))
+        .build()
+    );
+
+    private final Setting<SettingColor> floorItemColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("floor-item-color")
+        .description("Color of chunks with items on the floor.")
+        .defaultValue(new SettingColor(255, 255, 255, 149))
+        .build()
+    );
+
+    private final Setting<SettingColor> onLavaEntityColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("onLavaEntityColor")
+        .description("Color of chunks with mobs in or on lava.")
+        .defaultValue(new SettingColor(255, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> d12SusAreaCenterColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("1-12-area-center-color")
+        .description("Color of 1.12 area centers.")
+        .defaultValue(new SettingColor(244, 0, 0, 213))
+        .build()
+    );
+
+    private final Setting<SettingColor> spawnlessAreaColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("spawnless-area-color")
+        .description("Color of spawnless areas.")
+        .defaultValue(new SettingColor(45, 0, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> suspiciousDungeonColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("suspicious-dungeon-color")
+        .description("Color of chunks with something suspicious in them.")
+        .defaultValue(new SettingColor(255, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> portalColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("portal-color")
+        .description("Color of chunks with a portal in them.")
+        .defaultValue(new SettingColor(255, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> phaseTrailColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("phase-trail-color")
+        .description("Color of phase trail chunks.")
+        .defaultValue(new SettingColor(59, 228, 0, 200))
+        .build()
+    );
+
+    private final Setting<SettingColor> flowAreaColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("flow-area-color")
+        .description("Color of the flow simulation radius.")
+        .defaultValue(new SettingColor(255, 0, 167, 83))
+        .build()
+    );
+
     public ChunkRadar() {
         super(INFO);
     }
@@ -321,7 +846,9 @@ public class ChunkRadar extends HudElement {
         //scale 1, origin 0, half 0, centred on the region's corner: quadAt() puts each chunk at its
         //own local coordinates
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
-        emitRegionLayers(new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0), region);
+        Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0);
+        emitRegionLayers(pass, region);
+        emitEdges(pass, region);
 
         int[] out = new int[size * size];
         for (PendingQuad q : quads.values()) {
@@ -370,7 +897,17 @@ public class ChunkRadar extends HudElement {
             emitRegionLayers(pass, region);
         }
 
+        emitEdges(pass, null);
+
         if (hunt != null) emitHuntLayers(pass, hunt);
+
+        if (renderFlowSimulationRadius.get()) {
+            ChunkPos at = mc.player.getChunkPos();
+            Color col = flowAreaColor.get();
+            for (int fx = -FLOW_RADIUS; fx <= FLOW_RADIUS; fx++) {
+                for (int fz = -FLOW_RADIUS; fz <= FLOW_RADIUS; fz++) pass.quad(new ChunkPos(at.x + fx, at.z + fz), col);
+            }
+        }
 
         for (PendingQuad q : quads.values()) renderer.quad(q.x, q.y, q.w, q.h, q.color);
 
@@ -721,6 +1258,242 @@ public class ChunkRadar extends HudElement {
                 if (entry.getValue() == NEW_CHUNK) p.quad(entry.getKey(), col);
             }
         }
+
+        emitAnalysisLayers(p, region);
+    }
+
+    //--- the deep analysis's layers, in the old radar's order -----------------------------------------------
+
+    private void emitAnalysisLayers(Pass p, ChunkDataRegion region) {
+        boolean nether = region.dimension == Dimension.Nether;
+        boolean onNewChunks = renderOnNewChunks.get();
+
+        if (renderLeastSpawnlessStretch.get() && nether) {
+            int threshold = spawnGapThreshold.get();
+            double mult = spawnlessStretchMult.get();
+            Color above = spawnlessGapThresholdColor.get();
+            Color above1d12 = spawnlessGapThresholdColor1d12.get();
+            Color below = spawnGapColor.get();
+            Color below1d12 = spawnGapColor1d12.get();
+
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.leastSpawnlessStretch.entrySet()) {
+                int v = entry.getValue();
+                boolean oldTerrain = onPre1d19Terrain(region, entry.getKey());
+                Color col;
+                if (v > threshold) {
+                    col = oldTerrain ? above1d12 : above;
+                } else {
+                    Color c = oldTerrain ? below1d12 : below;
+                    col = new Color(c.r, c.g, c.b, clamp((int) (v * mult)));
+                }
+                p.quad(entry.getKey(), col);
+            }
+        }
+
+        if (renderOwnTrail.get()) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
+        if (renderTrailCenters1d12.get()) emitFlat(p, region, region.trailCenters1d12, v -> v == 1, true, trailCenterColor1d12.get());
+        if (renderTrailCenters.get() && nether) emitFlat(p, region, region.trailCenters, v -> v == 1, true, trailCenterColor.get());
+        //both levels of flow-free area: 1 the small pass, 2 the large one
+        if (renderFlowAreaCenters.get()) emitFlat(p, region, region.flowSusAreaCenters, v -> v > 0, onNewChunks, flowAreaCenterColor.get());
+        if (renderPacketAreaCenters.get()) emitFlat(p, region, region.packetSusAreaCenters, v -> v == 1, true, packetAreaCenterColor.get());
+        if (renderMobRadius.get()) emitFlat(p, region, region.mobRadiusChunks, v -> v == 1, onNewChunks, mobRadiusColor.get());
+
+        //the halo's top level is held back and drawn over the plain mob counts
+        java.util.List<ChunkPosSerializable> verySusMobAreas = new ArrayList<>();
+
+        if (renderMobsCons.get()) {
+            double mult = mobCountConsMultiplier.get();
+            double offset = mobCountConsOffset.get();
+            int lv1 = mobHaloLv1Threshold.get();
+            int lv2 = mobHaloLv2Threshold.get();
+            int lv3 = mobHaloLv3Threshold.get();
+            Color base = mobConsColor.get();
+            Color baseLv1 = mobConsColorLv1.get();
+            Color baseLv2 = mobConsColorLv2.get();
+
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.preExistingMobsCons.entrySet()) {
+                //kept as hundredths
+                double mobCount = entry.getValue() / 100.0;
+
+                if (mobCount > lv3) {
+                    verySusMobAreas.add(entry.getKey());
+                    continue;
+                }
+
+                Color col;
+                if (mobCount > lv2) {
+                    col = baseLv2;
+                } else if (mobCount > lv1) {
+                    col = baseLv1;
+                } else {
+                    double alpha = base.a == 0 ? 0 : Math.max(0, Math.min(255, mobCount * mult + offset));
+                    col = new Color(base.r, base.g, base.b, (int) alpha);
+                }
+                p.quad(entry.getKey(), col);
+            }
+        }
+
+        if (renderMobs.get()) {
+            int cutoff = mobCutoff.get();
+            double mult = mobMult.get();
+            Color c = mobColor.get();
+
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.preExistingMobs.entrySet()) {
+                int v = entry.getValue();
+                if (v > cutoff) p.quad(entry.getKey(), new Color(c.r, c.g, c.b, clamp((int) (v * mult))));
+            }
+        }
+
+        if (!verySusMobAreas.isEmpty()) {
+            Color col = mobConsColorLv3.get();
+            for (ChunkPosSerializable chunkPos : verySusMobAreas) p.quad(chunkPos, col);
+        }
+
+        if (renderUnfinished.get()) emitFlat(p, region, region.unfinishedChunks, v -> v > 0, onNewChunks, unfinishedChunkColor.get());
+
+        if (renderSusLvl.get()) {
+            double mobWeight = terrainMobWeight.get();
+            Color extreme = extremeSusColor.get();
+            Color very = verySusColor.get();
+            Color medium = mediumSusColor.get();
+            Color somewhat = somewhatSusColor.get();
+            Color not = notSusColor.get();
+            Color decidedlyNot = decidedlyNotSusColor.get();
+
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.susLvl.entrySet()) {
+                ChunkPosSerializable chunkPos = entry.getKey();
+                if (!p.visible(chunkPos.getStartX(), chunkPos.getStartZ())) continue;
+
+                //the level (kept as hundredths), stretched for how spawnless the ground is, and the
+                //weight of the closed rings round it on top
+                double stretch = region.leastSpawnlessStretch.getOrDefault(chunkPos, -1);
+                double v = (entry.getValue() / 100.0) / (1 - Math.min(stretch / TERRAIN_MAX_SPAWNLESS_STRETCH, 0.99) * mobWeight)
+                    + surroundingWeight(region, chunkPos, true);
+
+                Color c;
+                if (v > extremeSusThreshold.get() && !nextToAPortal(region, chunkPos)) c = extreme;
+                else if (v > verySusThreshold.get() && !nextToAPortal(region, chunkPos)) c = very;
+                else if (v > mediumSusThreshold.get()) c = medium;
+                else if (v > somewhatSusThreshold.get()) c = somewhat;
+                else if (v > notSusThreshold.get()) c = not;
+                else c = decidedlyNot;
+
+                p.quad(chunkPos, c);
+            }
+        }
+
+        if (renderFloorItems.get()) emitFlat(p, region, region.floorItems, v -> v > 0, onNewChunks, floorItemColor.get());
+        if (renderOnLavaEntities.get()) emitFlat(p, region, region.onLavaEntities, v -> v > 0, onNewChunks, onLavaEntityColor.get());
+        if (renderD12AreaCenters.get()) emitFlat(p, region, region.d12SusAreaCenters, v -> v == 1, true, d12SusAreaCenterColor.get());
+        if (renderSpawnlessAreas.get()) emitFlat(p, region, region.spawnlessArea, v -> v == 1, onNewChunks, spawnlessAreaColor.get());
+
+        if (renderSuspiciousDungeons.get()) {
+            Color col = suspiciousDungeonColor.get();
+            for (ChunkPosSerializable chunkPos : region.suspiciousDungeons.keySet()) p.quad(chunkPos, col);
+            emitFlat(p, region, region.caveDisturbances, v -> v > 0, true, col);
+        }
+
+        if (renderPortals.get()) emitFlat(p, region, region.portals, v -> v > 0, true, portalColor.get());
+        if (renderPhaseTrails.get()) emitFlat(p, region, region.goalsPhase, v -> v > 0, true, phaseTrailColor.get());
+    }
+
+    /** One flat colour wherever the value passes; with onNewChunks off, only on chunks that were already loaded. */
+    private void emitFlat(Pass p, ChunkDataRegion region, Map<ChunkPosSerializable, Integer> source, java.util.function.IntPredicate test, boolean onNewChunks, Color color) {
+        if (source == null) return;
+
+        for (Map.Entry<ChunkPosSerializable, Integer> entry : source.entrySet()) {
+            if (!test.test(entry.getValue())) continue;
+            if (!onNewChunks && region.oldChunks.getOrDefault(entry.getKey(), -1) != OLD_CHUNK) continue;
+            p.quad(entry.getKey(), color);
+        }
+    }
+
+    private static boolean onPre1d19Terrain(ChunkDataRegion region, ChunkPosSerializable chunkPos) {
+        int age = region.terrainAge.getOrDefault(chunkPos, -1);
+        return age == TERRAIN_AGE_ANCIENT || age == TERRAIN_AGE_1_12;
+    }
+
+    /**
+     * The edge values from chunk-analysis's edge scan, which lives in memory rather than in the
+     * regions; inRegion limits them to one region (the web map's picture), null draws them all.
+     */
+    private void emitEdges(Pass p, ChunkDataRegion inRegion) {
+        if (!renderEdges.get()) return;
+
+        ChunkAnalysis analysis = Modules.get().get(ChunkAnalysis.class);
+        if (analysis == null) return;
+
+        int cutoff = edgeCutoff.get();
+        double mult = edgeMult.get();
+        Color c = edgeColor.get();
+
+        for (Map.Entry<ChunkPos, Integer> entry : analysis.edgeIndicators().entrySet()) {
+            ChunkPos chunk = entry.getKey();
+            if (inRegion != null && (RegionPos.toRegionCoord(chunk.x) != inRegion.regionPos.regX || RegionPos.toRegionCoord(chunk.z) != inRegion.regionPos.regZ)) continue;
+
+            int v = entry.getValue();
+            if (v > cutoff) p.quad(chunk, new Color(c.r, c.g, c.b, clamp((int) (v * mult))));
+        }
+    }
+
+    //--- the rings round a chunk, read off its own region so a frame never starts a region load ------------
+
+    /**
+     * What the suspicion around a chunk adds to its level: portal-skip-detector's two rings, each its
+     * weight when every chunk of it is over somewhatSusThreshold (or is with its own rings' weight,
+     * one deep), none where there is old ground in it. A ring reaching over the region's edge is not
+     * seen.
+     */
+    private double surroundingWeight(ChunkDataRegion region, ChunkPosSerializable chunkPos, boolean mayCountRings) {
+        PortalSkipDetector detector = PortalSkipDetector.get();
+        if (detector == null) return 0;
+
+        double weight = 0;
+        if (surroundedBySuspicion(region, chunkPos, detector.surroundedRadius.get(), detector.surroundedDiamond.get(), mayCountRings)) {
+            weight += detector.surroundedWeight.get();
+        }
+        if (surroundedBySuspicion(region, chunkPos, detector.surroundedRadius2.get(), detector.surroundedDiamond2.get(), mayCountRings)) {
+            weight += detector.surroundedWeight2.get();
+        }
+        return weight;
+    }
+
+    private boolean surroundedBySuspicion(ChunkDataRegion region, ChunkPosSerializable chunkPos, int radius, boolean diamond, boolean mayCountRings) {
+        if (radius <= 0) return false;
+
+        boolean asked = false;
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                if (diamond && Math.abs(x) + Math.abs(z) > radius) continue;
+
+                ChunkPosSerializable around = new ChunkPosSerializable(chunkPos.x + x, chunkPos.z + z);
+                if (onPre1d19Terrain(region, around)) return false;
+                if (x == 0 && z == 0) continue;
+                if (!suspiciousForRing(region, around, mayCountRings)) return false;
+
+                asked = true;
+            }
+        }
+        return asked;
+    }
+
+    private boolean suspiciousForRing(ChunkDataRegion region, ChunkPosSerializable chunkPos, boolean mayCountRings) {
+        Integer stored = region.susLvl.get(chunkPos);
+        double own = stored == null ? 0 : stored / 100.0;
+
+        if (own > somewhatSusThreshold.get()) return true;
+        return mayCountRings && own + surroundingWeight(region, chunkPos, false) > somewhatSusThreshold.get();
+    }
+
+    //a portal in or beside the chunk, asked of the region's own map
+    private boolean nextToAPortal(ChunkDataRegion region, ChunkPosSerializable chunkPos) {
+        int clearance = ChunkDataManager.PORTAL_SUS_CLEARANCE;
+        for (int x = -clearance; x <= clearance; x++) {
+            for (int z = -clearance; z <= clearance; z++) {
+                if (region.portals.getOrDefault(new ChunkPosSerializable(chunkPos.x + x, chunkPos.z + z), -1) > 0) return true;
+            }
+        }
+        return false;
     }
 
     private void emitHuntLayers(Pass p, HighwayScan hunt) {

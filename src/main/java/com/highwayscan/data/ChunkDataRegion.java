@@ -75,6 +75,8 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> spawnlessArea;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedSpawnArea;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> singularRecentChunks;
+    //1 on the ground this account has been over itself -- see ChunkDataManager.recordOwnTrail
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> ownTrail;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> susLvl;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> indicatorWeights;
 

@@ -845,6 +845,34 @@ public class ChunkDataManager extends Module {
         write(chunkPos, r -> r.indicatorWeights, total);
     }
 
+    public int getOwnTrail(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.ownTrail, -1);
+    }
+
+    //how wide the own trail is laid: the diamond of thirteen chunks within two of the one underfoot
+    private static final int OWN_TRAIL_RADIUS = 2;
+    private ChunkPos lastOwnTrailChunk = null;
+
+    /**
+     * Lays the account's own trail behind it: on every chunk it moves into, the diamond of chunks
+     * within OWN_TRAIL_RADIUS of it -- a diamond, since the corners of a square are ground it passed
+     * at twice the distance. hiding-spot-finder reads it.
+     */
+    private void recordOwnTrail() {
+        if (!playerPositioned()) return;
+
+        ChunkPos at = mc.player.getChunkPos();
+        if (at.equals(lastOwnTrailChunk)) return;
+        lastOwnTrailChunk = at;
+
+        for (int x = -OWN_TRAIL_RADIUS; x <= OWN_TRAIL_RADIUS; x++) {
+            for (int z = -OWN_TRAIL_RADIUS; z <= OWN_TRAIL_RADIUS; z++) {
+                if (Math.abs(x) + Math.abs(z) > OWN_TRAIL_RADIUS) continue;
+                write(new ChunkPos(at.x + x, at.z + z), r -> r.ownTrail, 1);
+            }
+        }
+    }
+
     /** Whether the chunk is 1.12-era or ancient ground. */
     public boolean oldTerrain(ChunkPos chunkPos) {
         int age = getTerrainAge(chunkPos);
@@ -928,12 +956,15 @@ public class ChunkDataManager extends Module {
         }
 
         if (tickCounter % SWEEP_INTERVAL == 0) sweepRegions();
+
+        recordOwnTrail();
     }
 
     @EventHandler
     private void onGameLeft(GameLeftEvent event) {
         //the world is gone with the account: what is in memory goes to disk now, not at the next sweep
         saveAll();
+        lastOwnTrailChunk = null;
     }
 
     @Override

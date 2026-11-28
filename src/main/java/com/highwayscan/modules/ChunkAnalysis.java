@@ -51,6 +51,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Reads every chunk as it arrives and writes down what the hunt follows.
@@ -842,7 +843,12 @@ public class ChunkAnalysis extends Module {
 
     //what each chunk's edges have added up to over its first two scans, and how often it was scanned;
     //this session only
-    private final Map<ChunkPos, Integer> edgeIndicators = new HashMap<>();
+    private final Map<ChunkPos, Integer> edgeIndicators = new ConcurrentHashMap<>();
+
+    /** What each chunk's edges have added up to, this session: the chunk radar's edge layer. */
+    public Map<ChunkPos, Integer> edgeIndicators() {
+        return java.util.Collections.unmodifiableMap(edgeIndicators);
+    }
     private final Map<ChunkPos, Integer> edgeScanCalls = new HashMap<>();
     //how far round a phase chunk 1.12 ground is looked for before it counts: old ground explains it
     private static final int EDGE_CHUNK_FILTER_RADIUS = 1;
