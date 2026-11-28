@@ -13,6 +13,7 @@ import meteordevelopment.meteorclient.settings.ColorSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
+import meteordevelopment.meteorclient.systems.hud.Hud;
 import meteordevelopment.meteorclient.systems.hud.HudElement;
 import meteordevelopment.meteorclient.systems.hud.HudElementInfo;
 import meteordevelopment.meteorclient.systems.hud.HudRenderer;
@@ -48,6 +49,21 @@ public class ChunkRadar extends HudElement {
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgColors = settings.createGroup("Colors");
+
+    //the radar whose colours and layer switches the web map's region pictures are drawn with; one
+    //at a time: switched on here, it goes off on every other chunk radar element
+    public final Setting<Boolean> mainRadar = sgGeneral.add(new BoolSetting.Builder()
+        .name("main-chunk-radar")
+        .description("The region pictures the remote foundation uploads for the web map are drawn with this radar's colours and layer switches. One radar at a time: switching it on here switches it off on the others. With none switched on, the first chunk radar on the HUD is used.")
+        .defaultValue(false)
+        .onChanged(on -> {
+            if (!on) return;
+            for (HudElement element : Hud.get()) {
+                if (element instanceof ChunkRadar other && other != this && other.mainRadar.get()) other.mainRadar.set(false);
+            }
+        })
+        .build()
+    );
 
     private final Setting<SettingColor> backgroundColor = sgGeneral.add(new ColorSetting.Builder()
         .name("background-color")
@@ -269,6 +285,57 @@ public class ChunkRadar extends HudElement {
 
     private HighwayScan hunt() {
         return Modules.get().get(HighwayScan.class);
+    }
+
+    //--- the region as this radar draws it, for the web map --------------------------------------------
+
+    /**
+     * The radar the web map's pictures are drawn with: the one with main-chunk-radar on, else the
+     * first chunk radar on the HUD; null when there is none. The web map is meant to look like the
+     * map the player sees, settings and all.
+     */
+    public static ChunkRadar forWebMap() {
+        ChunkRadar first = null;
+
+        for (HudElement element : Hud.get()) {
+            if (!(element instanceof ChunkRadar radar)) continue;
+            if (radar.mainRadar.get()) return radar;
+            if (first == null) first = radar;
+        }
+
+        return first;
+    }
+
+    /**
+     * One region drawn the way render() draws its chunk layers -- terrain age, old and new chunks,
+     * with this radar's colours and switches -- as one ARGB colour per chunk, indexed localZ*32 +
+     * localX, 0 where nothing is drawn. The same layers run through a Pass whose "screen" is the
+     * region's own chunk grid. Safe off the render thread: the maps are concurrent and nothing draws.
+     */
+    public int[] rasterizeRegion(ChunkDataRegion region) {
+        int size = RegionPos.REGION_SIZE;
+        double startX = region.regionPos.regX * size * 16.0;
+        double startZ = region.regionPos.regZ * size * 16.0;
+
+        //scale 1, origin 0, half 0, centred on the region's corner: quadAt() puts each chunk at its
+        //own local coordinates
+        Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
+        emitRegionLayers(new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0), region);
+
+        int[] out = new int[size * size];
+        for (PendingQuad q : quads.values()) {
+            int localX = (int) Math.round(q.x);
+            int localZ = (int) Math.round(q.y);
+            if (localX < 0 || localX >= size || localZ < 0 || localZ >= size || q.color == null || q.color.a <= 0) continue;
+
+            out[localZ * size + localX] = (clamp(q.color.a) << 24) | (clamp(q.color.r) << 16) | (clamp(q.color.g) << 8) | clamp(q.color.b);
+        }
+
+        return out;
+    }
+
+    private static int clamp(int channel) {
+        return Math.max(0, Math.min(255, channel));
     }
 
     @Override

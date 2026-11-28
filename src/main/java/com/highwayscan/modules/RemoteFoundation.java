@@ -7,6 +7,7 @@ import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.remote.ConfigTransfer;
+import com.highwayscan.remote.RegionSync;
 import com.highwayscan.remote.RemoteRoutine;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
@@ -88,6 +89,7 @@ public class RemoteFoundation extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgSession = settings.createGroup("Session");
     private final SettingGroup sgWebsite = settings.createGroup("Website");
+    private final SettingGroup sgRegions = settings.createGroup("Regions");
     private final SettingGroup sgTransfer = settings.createGroup("Settings transfer");
 
     //how near, in blocks, a goal counts as reached however it lies
@@ -216,6 +218,22 @@ public class RemoteFoundation extends Module {
         .build()
     );
 
+    // Regions
+
+    public final Setting<Boolean> uploadRegions = sgRegions.add(new BoolSetting.Builder()
+        .name("upload-regions")
+        .description("Send every region of chunk data that changes to the server, with a picture of it in the main chunk radar's colours, so the web map shows what the account has seen.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> downloadRegions = sgRegions.add(new BoolSetting.Builder()
+        .name("download-regions")
+        .description("Fetch the server's copy of the regions around the account -- what every account has sent -- into the chunk data. Chunks the server knows count as seen, so they write no trail goals of their own, and the goals in the server's copy are followed like this account's.")
+        .defaultValue(false)
+        .build()
+    );
+
     // Settings transfer
 
     public final Setting<String> uploadName = sgTransfer.add(new StringSetting.Builder()
@@ -242,6 +260,13 @@ public class RemoteFoundation extends Module {
     private final ChatLog chat = ChatLog.both(this);
 
     private final ConfigTransfer transfer = new ConfigTransfer(this);
+
+    private final RegionSync regions = new RegionSync(this);
+
+    /** The chunk data's uploads and downloads, for the data manager and the auto-timer. */
+    public RegionSync regions() {
+        return regions;
+    }
 
     //one client for the whole addon: a client per request builds a connection pool and a selector
     //thread each time
@@ -489,6 +514,8 @@ public class RemoteFoundation extends Module {
             if (acceptSettings.get()) pollSettings();
             pollClear();
         }
+
+        regions.tick(now);
     }
 
     //=== session upkeep ====================================================================================
@@ -1078,6 +1105,31 @@ public class RemoteFoundation extends Module {
         put(s, "returnGoalZ", returnGoal == null ? "null" : String.valueOf(returnGoal.z));
 
         post("/postPlayerState", s, null, stateInFlight);
+    }
+
+    /**
+     * The player's state as the old client sent it with every region's flat map (/post), read on the
+     * client thread with a player in the world: name, position, view and what the hunt is doing.
+     */
+    public JsonObject mapState() {
+        JsonObject s = body();
+        HighwayScan hunt = Modules.get().get(HighwayScan.class);
+        ChunkPos goal = remoteGoal() != null ? remoteGoal() : hunt == null ? null : hunt.goal;
+
+        put(s, "playerPosX", mc.player.getBlockX());
+        put(s, "playerPosZ", mc.player.getBlockZ());
+        put(s, "playerPosY", mc.player.getBlockY());
+        put(s, "owFollowMode", "ScanHighway");
+        put(s, "neFollowMode", "ScanHighway");
+        put(s, "followStatus", hunt == null ? "Following" : hunt.status.name());
+        put(s, "playerGoalX", goal == null ? "null" : String.valueOf(goal.x));
+        put(s, "playerGoalZ", goal == null ? "null" : String.valueOf(goal.z));
+        put(s, "yaw", MathHelper.wrapDegrees(mc.player.getYaw()));
+        put(s, "pitch", mc.player.getPitch());
+        put(s, "useInvestigate", hunt != null && hunt.hwUseInvestigate.get());
+        put(s, "exploreAreas", false);
+        put(s, "walking", Pathing.busy());
+        return s;
     }
 
     //every value as a string, as the old client sent them

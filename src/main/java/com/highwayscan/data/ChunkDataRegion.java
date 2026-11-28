@@ -49,11 +49,40 @@ public class ChunkDataRegion {
      * chunk coordinates, so the file stays proportional to what is stored.
      */
     public void writeJson(JsonWriter writer) throws IOException {
+        writeJson(writer, null);
+    }
+
+    /**
+     * The same, with a picture of the region attached for the web map: one colour per chunk as the
+     * chunk radar draws it, under "render" as {format, width, height, order, data}, data being
+     * 32x32 RRGGBBAA hex values in z*32+x order (00000000 where nothing is drawn). The file on
+     * disk never carries it; only the upload does. A null or wrongly sized render writes none.
+     *
+     * @param render 32*32 ARGB ints indexed localZ*32 + localX
+     */
+    public void writeJson(JsonWriter writer, int[] render) throws IOException {
         writer.beginObject();
 
         writer.name("regX").value(regionPos.regX);
         writer.name("regZ").value(regionPos.regZ);
         writer.name("dimension").value(dimension.name());
+
+        if (render != null && render.length == RegionPos.REGION_SIZE * RegionPos.REGION_SIZE) {
+            StringBuilder hex = new StringBuilder(render.length * 8);
+            for (int argb : render) {
+                int a = (argb >>> 24) & 0xFF;
+                //RRGGBBAA, the order the server's image library wants
+                hex.append(String.format("%08x", a == 0 ? 0 : ((argb << 8) | a)));
+            }
+
+            writer.name("render").beginObject();
+            writer.name("format").value("rgba8-hex");
+            writer.name("width").value(RegionPos.REGION_SIZE);
+            writer.name("height").value(RegionPos.REGION_SIZE);
+            writer.name("order").value("z*32+x");
+            writer.name("data").value(hex.toString());
+            writer.endObject();
+        }
 
         writer.name("maps").beginObject();
 

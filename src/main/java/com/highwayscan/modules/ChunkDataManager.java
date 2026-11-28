@@ -115,6 +115,35 @@ public class ChunkDataManager extends Module {
         goalDataVersion.incrementAndGet();
     }
 
+    //--- regions changed since the remote foundation last uploaded ----------------------------------
+
+    /** A region of a dimension, as the uploads name it. */
+    public record RegionKey(RegionPos pos, Dimension dimension) {}
+
+    private final Set<RegionKey> changedRegions = ConcurrentHashMap.newKeySet();
+
+    private void regionChanged(ChunkPos chunkPos) {
+        changedRegions.add(new RegionKey(new RegionPos(chunkPos), PlayerUtils.getDimension()));
+    }
+
+    /** The regions written to since the last call, and forgets them: the remote foundation's uploads. */
+    public Set<RegionKey> takeChangedRegions() {
+        Set<RegionKey> taken = new java.util.HashSet<>(changedRegions);
+        changedRegions.removeAll(taken);
+        return taken;
+    }
+
+    /**
+     * A region downloaded from the server, made resident: merged into the region held for it (the
+     * server's values win where both have one), or put in as it is.
+     */
+    public void mergeDownloaded(RegionPos regionPos, Dimension dimension, ChunkDataRegion downloaded) {
+        var regionList = getDimensionRegionList(dimension);
+        ChunkDataRegion current = regionList.putIfAbsent(regionPos, downloaded);
+        if (current != null) current.mergeFrom(downloaded);
+        goalDataChanged();
+    }
+
     //--- regions in memory -------------------------------------------------------------------------
 
     public ChunkDataRegion accessRegion(ChunkPos chunkPos) {
@@ -181,7 +210,11 @@ public class ChunkDataManager extends Module {
 
         MeteorExecutor.execute(() -> {
             try {
-                ChunkDataRegion loaded = loadRegion(regionPos, dimension);
+                //the server's copy first, when the remote foundation downloads regions: it holds what
+                //every account sent; this machine's file is the fallback
+                RemoteFoundation remote = RemoteFoundation.get();
+                ChunkDataRegion loaded = remote != null ? remote.regions().download(regionPos, dimension) : null;
+                if (loaded == null) loaded = loadRegion(regionPos, dimension);
                 if (loaded == null) return;
 
                 ChunkDataRegion current = getDimensionRegionList(dimension).get(regionPos);
@@ -212,7 +245,7 @@ public class ChunkDataManager extends Module {
     }
 
     //ceiling, not floor: a floored range under-covers region-max-dist
-    private int regionRange() {
+    public int regionRange() {
         return (regionMaxDist.get() + (RegionPos.REGION_SIZE * 16) - 1) / (RegionPos.REGION_SIZE * 16);
     }
 
@@ -439,6 +472,7 @@ public class ChunkDataManager extends Module {
 
     public void putTerrainAge(ChunkPos chunkPos, int age) {
         accessRegion(chunkPos).terrainAge.put(new ChunkPosSerializable(chunkPos), age);
+        regionChanged(chunkPos);
     }
 
     /** Whether the analysis has read this chunk before: anything above -1 is ground this machine has had in hand. */
@@ -453,6 +487,7 @@ public class ChunkDataManager extends Module {
     public void putOldChunk(ChunkPos chunkPos, int val) {
         accessRegion(chunkPos).oldChunks.putIfAbsent(new ChunkPosSerializable(chunkPos), val);
         goalDataChanged();
+        regionChanged(chunkPos);
     }
 
     private static boolean insideWorld(ChunkPos chunkPos) {
@@ -463,30 +498,38 @@ public class ChunkDataManager extends Module {
         if (!insideWorld(chunkPos)) return;
         accessRegion(chunkPos).goalsRecent.put(new ChunkPosSerializable(chunkPos), val);
         goalDataChanged();
+        regionChanged(chunkPos);
     }
 
     public void put1d12Goal(ChunkPos chunkPos, int val) {
         if (!insideWorld(chunkPos)) return;
         accessRegion(chunkPos).goals1d12.put(new ChunkPosSerializable(chunkPos), val);
         goalDataChanged();
+        regionChanged(chunkPos);
     }
 
     public void putAncientGoal(ChunkPos chunkPos, int val) {
         if (!insideWorld(chunkPos)) return;
         accessRegion(chunkPos).goalsAncient.put(new ChunkPosSerializable(chunkPos), val);
         goalDataChanged();
+        regionChanged(chunkPos);
     }
 
     public void removeGoalRecent(ChunkPos chunkPos) {
-        if (accessRegion(chunkPos).goalsRecent.remove(new ChunkPosSerializable(chunkPos)) != null) goalDataChanged();
+        if (accessRegion(chunkPos).goalsRecent.remove(new ChunkPosSerializable(chunkPos)) != null) goalRemoved(chunkPos);
     }
 
     public void removeGoal1d12(ChunkPos chunkPos) {
-        if (accessRegion(chunkPos).goals1d12.remove(new ChunkPosSerializable(chunkPos)) != null) goalDataChanged();
+        if (accessRegion(chunkPos).goals1d12.remove(new ChunkPosSerializable(chunkPos)) != null) goalRemoved(chunkPos);
     }
 
     public void removeGoalAncient(ChunkPos chunkPos) {
-        if (accessRegion(chunkPos).goalsAncient.remove(new ChunkPosSerializable(chunkPos)) != null) goalDataChanged();
+        if (accessRegion(chunkPos).goalsAncient.remove(new ChunkPosSerializable(chunkPos)) != null) goalRemoved(chunkPos);
+    }
+
+    private void goalRemoved(ChunkPos chunkPos) {
+        goalDataChanged();
+        regionChanged(chunkPos);
     }
 
     /**
@@ -504,9 +547,11 @@ public class ChunkDataManager extends Module {
         for (int regX = RegionPos.toRegionCoord(centreChunkX - chunkRadius); regX <= RegionPos.toRegionCoord(centreChunkX + chunkRadius); regX++) {
             for (int regZ = RegionPos.toRegionCoord(centreChunkZ - chunkRadius); regZ <= RegionPos.toRegionCoord(centreChunkZ + chunkRadius); regZ++) {
                 ChunkDataRegion region = accessRegion(new ChunkPos(RegionPos.toChunkCoords(regX), RegionPos.toChunkCoords(regZ)), dimension);
-                removed += removeWithin(region.goalsRecent, x, z, radius);
-                removed += removeWithin(region.goals1d12, x, z, radius);
-                removed += removeWithin(region.goalsAncient, x, z, radius);
+                int here = removeWithin(region.goalsRecent, x, z, radius)
+                    + removeWithin(region.goals1d12, x, z, radius)
+                    + removeWithin(region.goalsAncient, x, z, radius);
+                if (here > 0) changedRegions.add(new RegionKey(region.regionPos, dimension));
+                removed += here;
             }
         }
 

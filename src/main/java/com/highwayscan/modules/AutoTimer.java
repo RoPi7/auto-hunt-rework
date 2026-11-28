@@ -94,6 +94,16 @@ public class AutoTimer extends Module {
         .build()
     );
 
+    private final Setting<Boolean> onServerBacklog = sgGeneral.add(new BoolSetting.Builder()
+        .name("on-server-backlog")
+        .description("Also slow down while the web map server has more than 20 uploaded regions still to draw, in proportion to how many: the map the account flies by stays current. Needs remote-foundation's region uploads.")
+        .defaultValue(true)
+        .build()
+    );
+
+    //how many regions the server may have waiting before the timer slows down for it
+    private static final int SERVER_BACKLOG_REGIONS = 20;
+
     //what the timer sees and computes every tick: routine only
     private final ChatLog chat = ChatLog.debugOnly(this);
 
@@ -158,6 +168,21 @@ public class AutoTimer extends Module {
                 if (chat.debugOn()) {
                     chat.debug("AutoTimer: nearest unloaded chunk " + toUnloaded + " of " + radius + " away, ratio=" + ratio
                         + " (need " + fullSpeedRatio.get() + " for full speed, falloff " + falloff.get() + ") -> timerSpeed=" + timerSpeed);
+                }
+            }
+        }
+
+        //the web map falling behind: an account scanning regions faster than the server draws them
+        //loses nothing, but flies by a map minutes out of date
+        if (!fullSpeed && !regearing && !mc.player.isOnGround() && onServerBacklog.get()) {
+            RemoteFoundation remote = RemoteFoundation.get();
+            int queued = remote != null && remote.enabled() ? remote.regions().serverQueue() : 0;
+
+            if (queued > SERVER_BACKLOG_REGIONS) {
+                double cap = Math.max(timerMin.get(), (double) SERVER_BACKLOG_REGIONS / queued);
+                if (cap < timerSpeed) {
+                    timerSpeed = cap;
+                    chat.debug("AutoTimer: the server has " + queued + " regions to draw -> timerSpeed=" + timerSpeed);
                 }
             }
         }

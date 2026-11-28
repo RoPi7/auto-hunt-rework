@@ -56,10 +56,10 @@ switch in its "Companion modules" group, all on by default but `toggle-auto-time
 | `auto-regear` | Regears from a shulker box in the ender chest. See below. |
 | `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals. |
 | `chunk-data-manager` | Saves and loads the chunk data as JSON region files under `addon-chunk-data/<Dimension>/`, unloading regions further than `region-max-dist`. |
-| `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. |
+| `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. |
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
 | `remote-foundation` | The addon's one connection to the web map server, and the one place the other modules go for anything remote: the player-state heartbeat, the website's connect/disconnect/restart commands, the session upkeep of an unattended client, and every module's logoff message. See below. |
-| HUD `chunk-radar` | Terrain age, old/new chunks, the three kinds of trail goals, the hunt's goal and return area, the highway network, the account and its travel direction, and (`show-investigate-range`) the investigate activation range as a circle round the account with the edges of the min-angle cone as lines, drawn beyond the element's square like the chunks when it is wider than that. |
+| HUD `chunk-radar` | `main-chunk-radar` marks the one radar (of several on the HUD) whose colours draw the region pictures uploaded to the web map. Terrain age, old/new chunks, the three kinds of trail goals, the hunt's goal and return area, the highway network, the account and its travel direction, and (`show-investigate-range`) the investigate activation range as a circle round the account with the edges of the min-angle cone as lines, drawn beyond the element's square like the chunks when it is wider than that. |
 
 ### Chat output
 
@@ -246,13 +246,34 @@ The website can ask for an upload or a download itself (`/getConfigJob`, polled 
 commands, at the main menu too); the result goes back to it (`/postConfigResult`). The buttons need
 the module on and a server set.
 
+**Regions** -- the chunk data and the web map:
+
+- `upload-regions` (on): every 2.5 s, each region written to since the last time (a chunk's terrain
+  age or old/new verdict, a trail goal written or taken out) goes to the server twice: `/post` with
+  the old flat map -- 1024 characters, x outer and z inner, a chunk's digit being its old-chunk value
+  (1 old, 0 new, -1 unknown) plus `(2 - terrain age) * 2`, `-` while that is below 0, `7` for a
+  recent trail goal -- with the player's position, view and hunt state; and `/postRegion` with the
+  region file's own JSON plus a `render` block, a 32x32 picture of the region (`rgba8-hex`,
+  `z*32+x`) drawn with the chunk radar's colours and layer switches. Which radar: the one with
+  `main-chunk-radar` on, else the first on the HUD; with none, no picture, and the server colours the
+  region itself. The server answers with how many regions it still has to draw (`{"queued":N}`),
+  which `auto-timer`'s `on-server-backlog` slows down for.
+- `download-regions` (off): every 2.5 s the regions within `region-max-dist` that are not held, or
+  held empty, are fetched from the server (`/getRegion/<Dimension>/<regX>/<regZ>`), nearest first,
+  each at most once a minute, and merged into the chunk data (the server's values win where both
+  have one). A region loaded from outside that range is also asked of the server before this
+  machine's file. What the server has counts like this account's own data: its chunks count as
+  seen, so they write no trail goals when they arrive, and its trail goals are followed. Downloaded
+  data is not sent back.
+
 ### Chunk data files
 
 One JSON file per 32x32-chunk region, `addon-chunk-data/<Dimension>/<regX>.<regZ>.json`, holding
 `regX`, `regZ`, `dimension` and a `maps` object with one object per populated map (`terrainAge`,
 `oldChunks`, `goalsRecent`, `goals1d12`, `goalsAncient`), each keyed `"x,z"` by chunk. Maps under
 other names are skipped when a file is read. Files are written when a region leaves memory, when
-the world is left and when the game closes; an unchanged region is not rewritten.
+the world is left and when the game closes; an unchanged region is not rewritten. The upload to the
+web map is the same JSON with a `render` block added; the file never carries one.
 
 ## Building
 
