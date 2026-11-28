@@ -8,6 +8,7 @@ import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.HighwayScan;
 import com.highwayscan.modules.ChunkDataManager;
 import com.highwayscan.modules.NetherHighways;
+import com.highwayscan.modules.TrailFollower;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.ColorSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -163,9 +164,9 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
-    private final Setting<Boolean> showInvestigateRange = sgGeneral.add(new BoolSetting.Builder()
-        .name("show-investigate-range")
-        .description("Draws the hunt's HW-investigate-activation-range as a circle around the account, at that distance in the map's scale, and the two edges of the scan-highway-min-angle cone about the travel direction as lines from the account: a trail goal counts when it is inside the circle and outside the cone. Drawn like the chunks are, beyond the element's square when it is wider than that.")
+    private final Setting<Boolean> showRanges = sgGeneral.add(new BoolSetting.Builder()
+        .name("show-ranges")
+        .description("Draws the ranges the hunt picks goals by. While highway-scan is on, its HW-investigate-activation-range as a circle round the account and the two edges of the scan-highway-min-angle cone about the travel direction: a trail goal counts inside the circle and outside the cone, drawn beyond the element's square when it is wider than that. Otherwise trail-follower's, as the web map draws them: the follow range (green) and the backtrack range (blue, dashed) -- half discs, or keep-ahead-angle sectors, ahead of the travel direction with strict-travel-dir, else circles -- the band an investigation starts from (orange) and, while investigating, max-investigate-range round the return spot (cyan) -- or in Line mode the line it follows (magenta); these are cut off at the element's edge.")
         .defaultValue(true)
         .build()
     );
@@ -394,8 +395,13 @@ public class ChunkRadar extends HudElement {
             }
         }
 
-        if (showInvestigateRange.get() && hunt != null) {
-            drawInvestigateRange(renderer, hunt, x, y, half, scale, playerX, playerZ);
+        if (showRanges.get()) {
+            if (hunt != null && hunt.isActive()) {
+                drawInvestigateRange(renderer, hunt, x, y, half, scale, playerX, playerZ);
+            } else {
+                TrailFollower follower = TrailFollower.get();
+                if (follower != null) drawFollowerRanges(renderer, follower, x, y, half, scale, playerX, playerZ);
+            }
         }
 
         double centerX = x + getWidth() / 2.0;
@@ -457,6 +463,155 @@ public class ChunkRadar extends HudElement {
             lineUnclipped(renderer, playerX, playerZ,
                 playerX - Math.sin(Math.toRadians(edge)) * radius, playerZ + Math.cos(Math.toRadians(edge)) * radius,
                 originX, originY, half, scale, playerX, playerZ, INVESTIGATE_RANGE_COLOR);
+        }
+    }
+
+    //trail-follower's ranges, in the web map's colours: the follow range, the backtrack range, the
+    //investigate band and the max-investigate-range round the return spot. Cut off at the element's
+    //edge: the backtrack range is thousands of blocks across
+    private static final Color FOLLOW_RANGE_COLOR = new Color(61, 220, 132, 230);
+    private static final Color BACKTRACK_RANGE_COLOR = new Color(79, 140, 255, 230);
+    private static final Color FOLLOWER_INVESTIGATE_COLOR = new Color(255, 122, 26, 230);
+    private static final Color MAX_INVESTIGATE_COLOR = new Color(30, 200, 200, 230);
+    private static final double RANGE_ARC_STEP_DEG = 3;
+
+    /**
+     * What trail-follower picks goals by, round the account, as the web map's range overlay draws it.
+     * The follow and backtrack ranges are circles, or with strict-travel-dir (and keep-ahead-angle
+     * under 180) sectors keep-ahead-angle either side of the travel direction. With use-investigate,
+     * the band an investigation starts from: further than investigate-min-angle off the heading (the
+     * travel direction with strict-travel-dir, else the view), between min-investigate-range and
+     * investigate-activation-range. While investigating, max-investigate-range round the return spot,
+     * a circle as the follower measures it. Only for the modes that follow trail goals.
+     */
+    private void drawFollowerRanges(HudRenderer renderer, TrailFollower follower, double originX, double originY, int half,
+                                    double scale, double playerX, double playerZ) {
+        TrailFollower.FollowMode mode = follower.currentMode();
+
+        if (mode == TrailFollower.FollowMode.Line) {
+            drawFollowerLine(renderer, follower, originX, originY, half, scale, playerX, playerZ);
+            return;
+        }
+
+        if (!TrailFollower.followsTrail(mode)) return;
+
+        boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
+        double close = nether ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get();
+        double backtrack = follower.maxBacktrackRange.get();
+        double travelYaw = follower.travelYaw();
+        boolean strict = follower.strictTravelDir.get();
+        double keepAhead = follower.keepAheadAngle.get();
+        boolean sectors = strict && keepAhead < 180;
+
+        RangeDraw draw = new RangeDraw(renderer, originX, originY, half, scale, playerX, playerZ);
+
+        for (int i = 0; i < 2; i++) {
+            double radius = i == 0 ? close : backtrack;
+            Color color = i == 0 ? FOLLOW_RANGE_COLOR : BACKTRACK_RANGE_COLOR;
+            boolean dashed = i == 1;
+            if (radius <= 0) continue;
+
+            if (sectors) {
+                draw.arc(playerX, playerZ, radius, travelYaw - keepAhead, travelYaw + keepAhead, color, dashed);
+                draw.ray(playerX, playerZ, radius, travelYaw - keepAhead, 0, color);
+                draw.ray(playerX, playerZ, radius, travelYaw + keepAhead, 0, color);
+            } else {
+                draw.arc(playerX, playerZ, radius, 0, 360, color, dashed);
+            }
+        }
+
+        double minRange = Math.max(1, follower.minInvestigateRange.get());
+        double activation = follower.investigateActivationRange.get();
+        double minAngle = follower.investigateMinAngle.get();
+        if (follower.useInvestigate.get() && mode != TrailFollower.FollowMode.Area && activation > minRange && minAngle < 180) {
+            double heading = strict ? travelYaw : mc.player.getYaw();
+            double halfBand = 180 - minAngle;
+            double back = heading + 180;
+
+            draw.arc(playerX, playerZ, activation, back - halfBand, back + halfBand, FOLLOWER_INVESTIGATE_COLOR, false);
+            draw.arc(playerX, playerZ, minRange, back - halfBand, back + halfBand, FOLLOWER_INVESTIGATE_COLOR, false);
+            draw.ray(playerX, playerZ, activation, back - halfBand, minRange, FOLLOWER_INVESTIGATE_COLOR);
+            draw.ray(playerX, playerZ, activation, back + halfBand, minRange, FOLLOWER_INVESTIGATE_COLOR);
+        }
+
+        ChunkPos returnGoal = follower.returnGoal;
+        double maxInvestigate = follower.maxInvestigateRange.get();
+        if (follower.status == TrailFollower.Status.Investigating && returnGoal != null && maxInvestigate > 0) {
+            draw.arc(returnGoal.getCenterX(), returnGoal.getCenterZ(), maxInvestigate, 0, 360, MAX_INVESTIGATE_COLOR, false);
+        }
+    }
+
+    //Line mode's line, cut off at the element's edge like the highways
+    private static final Color FOLLOW_LINE_COLOR = new Color(230, 80, 230, 230);
+    private static final double LINE_WORLD_EDGE = 30_000_000;
+
+    /**
+     * The line Line mode follows, through the centres of the chunks it is defined by, as the follower
+     * reads its settings: with line-to the one segment from line-from to line-to, else the eight rays
+     * out of line-from along the axes and the diagonals, to the world's edge.
+     */
+    private void drawFollowerLine(HudRenderer renderer, TrailFollower follower, double originX, double originY, int half,
+                                  double scale, double playerX, double playerZ) {
+        double fromX = (follower.lineFromX.get() >> 4) * 16 + 8;
+        double fromZ = (follower.lineFromZ.get() >> 4) * 16 + 8;
+
+        if (follower.lineTo.get()) {
+            double toX = (follower.lineToX.get() >> 4) * 16 + 8;
+            double toZ = (follower.lineToZ.get() >> 4) * 16 + 8;
+            lineBetweenWorldPoints(renderer, fromX, fromZ, toX, toZ, originX, originY, half, scale, playerX, playerZ, FOLLOW_LINE_COLOR);
+            return;
+        }
+
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                lineBetweenWorldPoints(renderer, fromX, fromZ, fromX + dx * LINE_WORLD_EDGE, fromZ + dz * LINE_WORLD_EDGE,
+                    originX, originY, half, scale, playerX, playerZ, FOLLOW_LINE_COLOR);
+            }
+        }
+    }
+
+    /** Arcs and rays round a world point, in the player's yaw convention, cut off at the element's edge. */
+    private final class RangeDraw {
+        final HudRenderer renderer;
+        final double originX, originY, scale, playerX, playerZ;
+        final int half;
+
+        RangeDraw(HudRenderer renderer, double originX, double originY, int half, double scale, double playerX, double playerZ) {
+            this.renderer = renderer;
+            this.originX = originX;
+            this.originY = originY;
+            this.half = half;
+            this.scale = scale;
+            this.playerX = playerX;
+            this.playerZ = playerZ;
+        }
+
+        //the point `dist` blocks from (x, z) along a yaw: 0 is +Z, -90 is +X
+        double px(double x, double yaw, double dist) {
+            return x - Math.sin(Math.toRadians(yaw)) * dist;
+        }
+
+        double pz(double z, double yaw, double dist) {
+            return z + Math.cos(Math.toRadians(yaw)) * dist;
+        }
+
+        /** The arc from yaw `from` to yaw `to`; dashed draws every other step. */
+        void arc(double x, double z, double radius, double from, double to, Color color, boolean dashed) {
+            int steps = Math.max(2, (int) Math.ceil(Math.abs(to - from) / RANGE_ARC_STEP_DEG));
+            for (int i = 0; i < steps; i++) {
+                if (dashed && i % 2 == 1) continue;
+                double a1 = from + (to - from) * i / steps;
+                double a2 = from + (to - from) * (i + 1) / steps;
+                lineBetweenWorldPoints(renderer, px(x, a1, radius), pz(z, a1, radius), px(x, a2, radius), pz(z, a2, radius),
+                    originX, originY, half, scale, playerX, playerZ, color);
+            }
+        }
+
+        /** A ray along a yaw from `fromDist` to `toDist` blocks out. */
+        void ray(double x, double z, double toDist, double yaw, double fromDist, Color color) {
+            lineBetweenWorldPoints(renderer, px(x, yaw, fromDist), pz(z, yaw, fromDist), px(x, yaw, toDist), pz(z, yaw, toDist),
+                originX, originY, half, scale, playerX, playerZ, color);
         }
     }
 

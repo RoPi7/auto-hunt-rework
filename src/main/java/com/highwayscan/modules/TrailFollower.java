@@ -746,7 +746,8 @@ public class TrailFollower extends Module {
         };
     }
 
-    private static boolean followsTrail(FollowMode mode) {
+    /** Whether a mode follows trail goals: the ones the follow, backtrack and investigate ranges apply to. */
+    public static boolean followsTrail(FollowMode mode) {
         return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.Ancient || mode == FollowMode.Area;
     }
 
