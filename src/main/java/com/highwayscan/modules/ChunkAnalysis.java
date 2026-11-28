@@ -768,11 +768,11 @@ public class ChunkAnalysis extends Module {
             if (terrainAge == 2 && susAirCounter <= susAir1d12DetectTreshold.get() && alertSusAir32.get()) {
                 if (hasAirBelow32) {
                     chat.important("[ChunkAnalysis] sus air below y 32 at " + chunkPos);
-                    chunkData.putSuspiciousDungeon(chunkPos, 19);
+                    chunkData.putMark(ChunkDataManager.Mark.SusAirLow, chunkPos, 1);
                 }
                 if (hasAirAboveY) {
                     chat.important("[ChunkAnalysis] sus air above y " + susAirAboveY.get() + " at " + chunkPos);
-                    chunkData.putSuspiciousDungeon(chunkPos, 20);
+                    chunkData.putMark(ChunkDataManager.Mark.SusAirHigh, chunkPos, 1);
                 }
             }
         }

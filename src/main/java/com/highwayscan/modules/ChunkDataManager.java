@@ -669,14 +669,48 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.leastSpawnlessStretch, -1);
     }
 
-    //something odd seen in the chunk -- suspicious air, a mob cluster, a high strider, an odd entity, a
-    //rocket, a suspicious minecart; the number says which reading wrote it. Kept, not read by anything now
-    public void putSuspiciousDungeon(ChunkPos chunkPos, int val) {
-        write(chunkPos, r -> r.suspiciousDungeons, val);
+    /** The suspicious readings, each in a region map of its own, each a layer on the chunk radar. */
+    public enum Mark {
+        //air below y 32 in a 1.19 nether chunk (chunk-analysis)
+        SusAirLow(r -> r.susAirLow),
+        //air above air-sus-above in a 1.19 nether chunk (chunk-analysis)
+        SusAirHigh(r -> r.susAirHigh),
+        //a dense mob cluster at a flow-free centre in a loaded area: the cluster's size (area-analysis)
+        MobCluster(r -> r.mobClusters),
+        //striders standing in a column of flowing lava (entity-analysis)
+        HighStrider(r -> r.highStriders),
+        //entities the nether does not have of itself (entity-analysis)
+        UnusualEntity(r -> r.unusualEntities),
+        //other players' firework rockets (entity-analysis)
+        Rocket(r -> r.rockets),
+        //chest minecarts pushed off the middle of their block (stash-alert)
+        ShiftedMinecart(r -> r.shiftedMinecarts),
+        //chest minecarts stacked five or more in the chunk: how many (stash-alert)
+        StackedMinecarts(r -> r.stackedMinecarts);
+
+        final Function<ChunkDataRegion, ConcurrentHashMap<ChunkPosSerializable, Integer>> map;
+
+        Mark(Function<ChunkDataRegion, ConcurrentHashMap<ChunkPosSerializable, Integer>> map) {
+            this.map = map;
+        }
+
+        public ConcurrentHashMap<ChunkPosSerializable, Integer> of(ChunkDataRegion region) {
+            return map.apply(region);
+        }
     }
 
-    public int getSuspiciousDungeon(ChunkPos chunkPos) {
-        return read(chunkPos, r -> r.suspiciousDungeons, -1);
+    /** Sets a mark's value on a chunk. */
+    public void putMark(Mark mark, ChunkPos chunkPos, int val) {
+        write(chunkPos, mark.map, val);
+    }
+
+    /** Counts one more of a mark on a chunk. */
+    public void addMark(Mark mark, ChunkPos chunkPos) {
+        mark.map.apply(accessRegion(chunkPos)).merge(new ChunkPosSerializable(chunkPos), 1, Integer::sum);
+    }
+
+    public int getMark(Mark mark, ChunkPos chunkPos) {
+        return read(chunkPos, mark.map, -1);
     }
 
     //how many cave-air disturbances mark the chunk; 0 where it was scanned and none mark it

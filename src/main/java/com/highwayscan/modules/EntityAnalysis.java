@@ -276,18 +276,18 @@ public class EntityAnalysis extends Module {
             if (type == EntityType.STRIDER && detector.enabled(PortalSkipDetector.Indicator.HighUpStrider)
                 && mc.world.getBlockState(blockPos.down(2)).getFluidState().getFluid() == Fluids.FLOWING_LAVA
                 && mc.world.getBlockState(blockPos.down(3)).getFluidState().getFluid() == Fluids.FLOWING_LAVA) {
-                chunkData.putSuspiciousDungeon(chunkPos, 7117);
+                chunkData.addMark(ChunkDataManager.Mark.HighStrider, chunkPos);
                 detector.pingOrDc(PortalSkipDetector.Indicator.HighUpStrider, "Strider in a lava column", chunkPos);
             }
 
             if (dimension == Dimension.Nether && !netherMonster && !ordinaryInNether(type)) {
                 chat.important("[EntityAnalysis] unusual entity in the nether: " + type.getName().getString() + ", age " + entity.age);
-                chunkData.putSuspiciousDungeon(chunkPos, 9999);
+                chunkData.addMark(ChunkDataManager.Mark.UnusualEntity, chunkPos);
             }
 
             if (markRockets.get() && type == EntityType.FIREWORK_ROCKET) {
                 chat.important("[EntityAnalysis] rocket at " + blockPos.toShortString());
-                chunkData.putSuspiciousDungeon(chunkPos, 9998);
+                chunkData.addMark(ChunkDataManager.Mark.Rocket, chunkPos);
             }
 
             if (dimension == Dimension.Nether && indicators.enabled(Indicators.Indicator.SusEntity) && indicators.susEntities.get().contains(type)) {

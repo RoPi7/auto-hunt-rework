@@ -514,7 +514,7 @@ public class AreaAnalysis extends Module {
                 //once for the whole area
                 if (densestCluster >= detector.localMobDensityThreshold.get() && detector.enabled(PortalSkipDetector.Indicator.HighLocalMobDensity)) {
                     detector.pingOrDc(PortalSkipDetector.Indicator.HighLocalMobDensity, "Found high mob density: " + densestCluster, chunkPos);
-                    chunkData.putSuspiciousDungeon(chunkPos, 200);
+                    chunkData.putMark(ChunkDataManager.Mark.MobCluster, chunkPos, densestCluster);
                 }
 
                 if (pingSusAreas.get()) pingNextTick = true;

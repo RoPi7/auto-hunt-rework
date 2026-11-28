@@ -30,6 +30,7 @@ import net.minecraft.util.math.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -284,6 +285,8 @@ public class ChunkRadar extends HudElement {
 
     private final SettingGroup sgAnalysis = settings.createGroup("Analysis");
     private final SettingGroup sgAnalysisColors = settings.createGroup("Analysis colors");
+    //the suspicious readings, each a layer and a colour, all off by default
+    private final SettingGroup sgOther = settings.createGroup("Other");
 
     //the gap at which a chunk counts as wholly spawnless, for the suspicion level's stretch
     private static final double TERRAIN_MAX_SPAWNLESS_STRETCH = 60;
@@ -556,12 +559,82 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
-    private final Setting<Boolean> renderSuspiciousDungeons = sgAnalysis.add(new BoolSetting.Builder()
-        .name("render-suspicious-dungeons")
-        .description("Shows chunks with something suspicious in them: cave disturbances, suspicious air, mob clusters, high striders, odd entities, rockets, suspicious minecarts.")
-        .defaultValue(true)
+    private final Setting<Boolean> renderCaveDisturbances = sgOther.add(new BoolSetting.Builder()
+        .name("render-cave-disturbances")
+        .description("Shows the old nether chunks chunk-analysis's cave scan marked: a single plain-air block in cave air above cave-disturbance-sus-min-y, or two anywhere -- what hidden-portal-spot asks for.")
+        .defaultValue(false)
         .build()
     );
+
+    private final Setting<SettingColor> caveDisturbanceColor = sgOther.add(new ColorSetting.Builder()
+        .name("cave-disturbance-color")
+        .description("Color of chunks with cave disturbances.")
+        .defaultValue(new SettingColor(255, 255, 255))
+        .visible(renderCaveDisturbances::get)
+        .build()
+    );
+
+    //one layer per suspicious reading, each with its own colour below
+    private final EnumMap<ChunkDataManager.Mark, Setting<Boolean>> renderMarks = new EnumMap<>(ChunkDataManager.Mark.class);
+    private final EnumMap<ChunkDataManager.Mark, Setting<SettingColor>> markColors = new EnumMap<>(ChunkDataManager.Mark.class);
+
+    {
+        //each layer with its colour right under it
+        for (ChunkDataManager.Mark mark : ChunkDataManager.Mark.values()) {
+            Setting<Boolean> render = sgOther.add(new BoolSetting.Builder()
+                .name("render-" + markName(mark))
+                .description("Shows " + markWhat(mark) + ".")
+                .defaultValue(false)
+                .build());
+            renderMarks.put(mark, render);
+
+            markColors.put(mark, sgOther.add(new ColorSetting.Builder()
+                .name(markName(mark) + "-color")
+                .description("Color of " + markWhat(mark) + ".")
+                .defaultValue(markDefaultColor(mark))
+                .visible(render::get)
+                .build()));
+        }
+    }
+
+    private static String markName(ChunkDataManager.Mark mark) {
+        return switch (mark) {
+            case SusAirLow -> "sus-air-low";
+            case SusAirHigh -> "sus-air-high";
+            case MobCluster -> "mob-clusters";
+            case HighStrider -> "high-striders";
+            case UnusualEntity -> "unusual-entities";
+            case Rocket -> "rockets";
+            case ShiftedMinecart -> "shifted-minecarts";
+            case StackedMinecarts -> "stacked-minecarts";
+        };
+    }
+
+    private static String markWhat(ChunkDataManager.Mark mark) {
+        return switch (mark) {
+            case SusAirLow -> "1.19 nether chunks with air below y 32 (chunk-analysis, alert-sus-air-32)";
+            case SusAirHigh -> "1.19 nether chunks with air above air-sus-above (chunk-analysis, alert-sus-air-32)";
+            case MobCluster -> "dense mob clusters at flow-free centres in loaded areas (area-analysis, while high-local-mob-density is not Ignore)";
+            case HighStrider -> "striders standing in a column of flowing lava (entity-analysis, while high-up-strider is not Ignore)";
+            case UnusualEntity -> "entities the nether does not have of itself (entity-analysis)";
+            case Rocket -> "other players' firework rockets (entity-analysis, mark-rockets)";
+            case ShiftedMinecart -> "chest minecarts pushed off the middle of their block (stash-alert)";
+            case StackedMinecarts -> "five or more chest minecarts stacked in one chunk (stash-alert)";
+        };
+    }
+
+    private static SettingColor markDefaultColor(ChunkDataManager.Mark mark) {
+        return switch (mark) {
+            case SusAirLow -> new SettingColor(0, 255, 255, 200);
+            case SusAirHigh -> new SettingColor(120, 200, 255, 200);
+            case MobCluster -> new SettingColor(255, 60, 60, 220);
+            case HighStrider -> new SettingColor(255, 140, 0, 220);
+            case UnusualEntity -> new SettingColor(255, 255, 0, 220);
+            case Rocket -> new SettingColor(255, 0, 255, 220);
+            case ShiftedMinecart -> new SettingColor(190, 130, 70, 230);
+            case StackedMinecarts -> new SettingColor(120, 65, 20, 255);
+        };
+    }
 
     private final Setting<Boolean> renderPortals = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-portals")
@@ -773,12 +846,6 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
-    private final Setting<SettingColor> suspiciousDungeonColor = sgAnalysisColors.add(new ColorSetting.Builder()
-        .name("suspicious-dungeon-color")
-        .description("Color of chunks with something suspicious in them.")
-        .defaultValue(new SettingColor(255, 255, 255))
-        .build()
-    );
 
     private final Setting<SettingColor> portalColor = sgAnalysisColors.add(new ColorSetting.Builder()
         .name("portal-color")
@@ -1387,10 +1454,10 @@ public class ChunkRadar extends HudElement {
         if (renderD12AreaCenters.get()) emitFlat(p, region, region.d12SusAreaCenters, v -> v == 1, true, d12SusAreaCenterColor.get());
         if (renderSpawnlessAreas.get()) emitFlat(p, region, region.spawnlessArea, v -> v == 1, onNewChunks, spawnlessAreaColor.get());
 
-        if (renderSuspiciousDungeons.get()) {
-            Color col = suspiciousDungeonColor.get();
-            for (ChunkPosSerializable chunkPos : region.suspiciousDungeons.keySet()) p.quad(chunkPos, col);
-            emitFlat(p, region, region.caveDisturbances, v -> v > 0, true, col);
+        if (renderCaveDisturbances.get()) emitFlat(p, region, region.caveDisturbances, v -> v > 0, true, caveDisturbanceColor.get());
+
+        for (ChunkDataManager.Mark mark : ChunkDataManager.Mark.values()) {
+            if (renderMarks.get(mark).get()) emitFlat(p, region, mark.of(region), v -> v > 0, true, markColors.get(mark).get());
         }
 
         if (renderPortals.get()) emitFlat(p, region, region.portals, v -> v > 0, true, portalColor.get());

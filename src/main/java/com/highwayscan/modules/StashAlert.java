@@ -297,14 +297,14 @@ public class StashAlert extends Module {
 
             if (!inWater) {
                 chat.important("[StashAlert] suspicious minecart: shifted off its block at " + block.toShortString());
-                Modules.get().get(ChunkDataManager.class).putSuspiciousDungeon(chunk, 9999);
+                Modules.get().get(ChunkDataManager.class).addMark(ChunkDataManager.Mark.ShiftedMinecart, chunk);
                 if (pingSusMinecarts.get()) toast(Items.MINECART, "Minecart: SHIFT");
             }
         }
 
         if (minecarts >= MINECART_PING_MINIMUM) {
             chat.important("[StashAlert] suspicious stacked minecarts: " + minecarts + " at " + chunk);
-            Modules.get().get(ChunkDataManager.class).putSuspiciousDungeon(chunk, 9997);
+            Modules.get().get(ChunkDataManager.class).putMark(ChunkDataManager.Mark.StackedMinecarts, chunk, minecarts);
             react(stackedMinecarts.get(), "Stacked minecarts found", chunk);
         }
     }
