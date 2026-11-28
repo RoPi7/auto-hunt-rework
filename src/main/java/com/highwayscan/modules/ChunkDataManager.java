@@ -669,8 +669,8 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.leastSpawnlessStretch, -1);
     }
 
-    //a cave-air or dug-shaft disturbance and the like: any value above 0 is one, which is what
-    //area-analysis's hidden-portal-spot asks; the number says which reading wrote it
+    //something odd seen in the chunk -- suspicious air, a mob cluster, a high strider, an odd entity, a
+    //rocket, a suspicious minecart; the number says which reading wrote it. Kept, not read by anything now
     public void putSuspiciousDungeon(ChunkPos chunkPos, int val) {
         write(chunkPos, r -> r.suspiciousDungeons, val);
     }

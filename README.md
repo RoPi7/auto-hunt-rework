@@ -392,7 +392,6 @@ no flowing lava in the outer ring of its 5x5.
 - portals (`ping-portals` chimes);
 - the least gap between two `spawnable-blocks` in any column, for the spawnless areas;
 - `rotateable-blocks` lying on their side (pillars);
-- dug shafts (`use-dungeon-stash-analysis`);
 - flowing lava below y 32 (`check-sus-lava-in-1-12-chunks`, `flow-air-below`);
 - air below y 32 or above `air-sus-above` in 1.19 nether chunks (`alert-sus-air-32`, `air-threshold-old-terrain`);
 - cave disturbances (`cave-disturbances`, on), the old cave disturbance detector: in an old nether

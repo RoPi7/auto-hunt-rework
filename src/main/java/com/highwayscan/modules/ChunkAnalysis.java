@@ -121,7 +121,7 @@ public class ChunkAnalysis extends Module {
 
     private final Setting<Boolean> filterSusInNewchunks = sgDeep.add(new BoolSetting.Builder()
         .name("filter-sus-in-newchunks")
-        .description("Discard the suspicious findings (pillars, shafts, lava, air) in chunks generated for the account.")
+        .description("Discard the suspicious findings (pillars, lava, air) in chunks generated for the account.")
         .defaultValue(true)
         .build()
     );
@@ -157,30 +157,6 @@ public class ChunkAnalysis extends Module {
         .name("rotateable-blocks")
         .description("Blocks which can rotate: one lying on its side is a pillar somebody built (sus-pillar).")
         .defaultValue(Blocks.BASALT, Blocks.DEEPSLATE)
-        .build()
-    );
-
-    private final Setting<Boolean> dungeonStashAnalysis = sgDeep.add(new BoolSetting.Builder()
-        .name("use-dungeon-stash-analysis")
-        .description("Analyses pillars of terrain to find dug (and filled) shafts.")
-        .defaultValue(false)
-        .build()
-    );
-
-    private final Setting<List<Block>> dungeonFilterBlocks = sgDeep.add(new BlockListSetting.Builder()
-        .name("dungeon-blocks-filter")
-        .description("Blocks the shaft analysis passes over: trees and the like.")
-        .visible(dungeonStashAnalysis::get)
-        .build()
-    );
-
-    private final Setting<Integer> dungeonEspMinCandidates = sgDeep.add(new IntSetting.Builder()
-        .name("dungeon-sensitivity")
-        .description("Minimum amount of shaft block candidates in one column.")
-        .defaultValue(7)
-        .min(1)
-        .sliderMax(50)
-        .visible(dungeonStashAnalysis::get)
         .build()
     );
 
@@ -640,22 +616,12 @@ public class ChunkAnalysis extends Module {
         return true;
     }
 
-    //two blocks of the shaft analysis's ring have to match the block between them, all eight round
-    private static final int SIMILARITY_THRESHOLD = 8;
-    //the shaft analysis's height band
-    private static final int DUNGEON_LOWER_BOUND = 0;
-    private static final int DUNGEON_UPPER_BOUND = 80;
-
     private final BlockPos.Mutable deepPos = new BlockPos.Mutable();
-    private final BlockPos.Mutable ringPos = new BlockPos.Mutable();
-
-    //the ring of eight around a column, clockwise from north
-    private static final int[][] RING = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
 
     /**
      * The readings the alert modules and the area scans work from, one column at a time from the
      * nether roof down: portals, the least gap between two spawnable blocks in any column (spawnless
-     * areas), pillars lying on their side, dug shafts, flowing lava low down, suspicious air, the
+     * areas), pillars lying on their side, flowing lava low down, suspicious air, the
      * blocks portal-skip-detector watches for, mansions and bastions -- and the edge scan for phase
      * trails while trail-finder is on.
      */
@@ -674,8 +640,6 @@ public class ChunkAnalysis extends Module {
 
         int maxSpawnable = 0;
         int minSpawnlessStretchInChunk = columnHeight;
-        int dungeonCandidatesMax = 0;
-        boolean dungeonSus = false;
         List<BlockPos> lavaBelow32 = new ArrayList<>();
         boolean hasAirBelow32 = false;
         boolean hasAirAboveY = false;
@@ -695,10 +659,6 @@ public class ChunkAnalysis extends Module {
 
         for (int x = chunkPos.getStartX(); x <= chunkPos.getEndX(); x++) {
             for (int z = chunkPos.getStartZ(); z <= chunkPos.getEndZ(); z++) {
-                //local index by & 15: % keeps the sign on the negative side of the world
-                boolean borderColumn = (x & 15) == 0 || (x & 15) == 15 || (z & 15) == 0 || (z & 15) == 15;
-
-                int candidateCount = 0;
                 int spawnAirHeight = 0;
                 //the gap is measured between two spawnable blocks; a column with fewer than two has
                 //none and counts as spawnless over its whole height
@@ -741,13 +701,6 @@ public class ChunkAnalysis extends Module {
                         stretch++;
                     }
 
-                    //a dug and filled shaft: the same block stacked, with a ring of another one round it.
-                    //The ring crosses the chunk border on the outer columns, so only with the 3x3 loaded
-                    if (dungeonStashAnalysis.get() && (!borderColumn || surroundingLoaded) && y > DUNGEON_LOWER_BOUND && y < DUNGEON_UPPER_BOUND
-                        && !dungeonFilterBlocks.get().contains(block) && chunk.getBlockState(deepPos.up()).getBlock() == block) {
-                        if (shaftRing(x, y, z, block) >= SIMILARITY_THRESHOLD) candidateCount++;
-                    }
-
                     if (state.getFluidState().getFluid() == Fluids.FLOWING_LAVA) {
                         if (nether && y < 32) lavaBelow32.add(new BlockPos(x, y, z));
                         if (flowAirBelowCheck.get() && y > SCAN_FLOOR && chunk.getBlockState(deepPos.down()).getBlock() == Blocks.AIR) {
@@ -771,11 +724,6 @@ public class ChunkAnalysis extends Module {
 
                 if (!sawSpawnable || longestStretch == 0) longestStretch = columnHeight;
                 minSpawnlessStretchInChunk = Math.min(minSpawnlessStretchInChunk, longestStretch);
-
-                if (candidateCount > dungeonEspMinCandidates.get()) {
-                    dungeonSus = true;
-                    dungeonCandidatesMax = Math.max(dungeonCandidatesMax, candidateCount);
-                }
             }
         }
 
@@ -804,8 +752,6 @@ public class ChunkAnalysis extends Module {
         chunkData.putLeastSpawnlessStretch(chunkPos, minSpawnlessStretchInChunk);
 
         if (!filterSusInNewchunks.get() || oldChunk) {
-            if (dungeonSus) chunkData.putSuspiciousDungeon(chunkPos, dungeonCandidatesMax);
-
             //flowing lava low down with lava over it and nowhere to spawn two above: lava somebody poured
             if (!lavaBelow32.isEmpty() && checkSusLavaIn1d12.get() && detector.enabled(PortalSkipDetector.Indicator.SusLava)) {
                 for (BlockPos lava : lavaBelow32) {
@@ -890,22 +836,6 @@ public class ChunkAnalysis extends Module {
                 left--;
             }
         }
-    }
-
-    //how many of the eight blocks round a shaft block differ from it and match their clockwise neighbour
-    private int shaftRing(int x, int y, int z, Block center) {
-        Block[] ring = new Block[8];
-        for (int i = 0; i < 8; i++) {
-            //through the world, not the chunk: a neighbour outside would wrap to the far side of it
-            ring[i] = mc.world.getBlockState(ringPos.set(x + RING[i][0], y, z + RING[i][1])).getBlock();
-        }
-
-        int similarities = 0;
-        for (int i = 0; i < 8; i++) {
-            Block b = ring[i];
-            if (b != Blocks.AIR && b != center && b == ring[(i + 1) % 8]) similarities++;
-        }
-        return similarities;
     }
 
     //--- the edge scan: phase trails --------------------------------------------------------------------------
