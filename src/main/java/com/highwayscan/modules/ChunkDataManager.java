@@ -679,6 +679,15 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.suspiciousDungeons, -1);
     }
 
+    //how many cave-air disturbances mark the chunk; 0 where it was scanned and none mark it
+    public void putCaveDisturbances(ChunkPos chunkPos, int count) {
+        write(chunkPos, r -> r.caveDisturbances, count);
+    }
+
+    public int getCaveDisturbances(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.caveDisturbances, -1);
+    }
+
     //the weighed mob count seen in a chunk before it came within entity-analysis's seen distance
     public void addMob(ChunkPos chunkPos, int weight) {
         if (getMobRadiusChunk(chunkPos)) return;

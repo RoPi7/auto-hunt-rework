@@ -55,6 +55,8 @@ public class ChunkDataRegion {
     //--- the deeper analysis, on disk only ----------------------------------------------------------
     public ConcurrentHashMap<ChunkPosSerializable, Integer> leastSpawnlessStretch;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> suspiciousDungeons;
+    //how many cave-air disturbances an old nether chunk has, where they mark it -- see CaveDisturbances
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> caveDisturbances;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> preExistingMobs;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> mobRadiusChunks;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> preExistingMobsCons;

@@ -553,7 +553,7 @@ public class AreaAnalysis extends Module {
         if (detector.enabled(PortalSkipDetector.Indicator.HiddenPortalSpot) && hiddenPortalSpot(chunkPos)) {
             combinationsFired.add(chunkPos);
             detector.pingOrDc(PortalSkipDetector.Indicator.HiddenPortalSpot,
-                "Hidden-portal spot: trail centre on a spawnless area with a cave disturbance, no flowing lava in the outer ring", chunkPos);
+                "Hidden-portal spot: trail centre on a spawnless area with " + chunkData.getCaveDisturbances(chunkPos) + " cave disturbance(s), no flowing lava in the outer ring", chunkPos);
         }
     }
 
@@ -565,13 +565,14 @@ public class AreaAnalysis extends Module {
         return chunkData.getPreExistingMobs(chunkPos) > detector.veryHighAmountOfEntitiesThreshold.get();
     }
 
-    //trail centre, spawnless area, a disturbance, and the outer ring of the 5x5 analysed and free of
-    //flowing lava -- a ring chunk not analysed yet is waited for, not counted as free
+    //trail centre, spawnless area, a cave disturbance (chunk-analysis's cave-air scan), and the outer
+    //ring of the 5x5 analysed and free of flowing lava -- a ring chunk not analysed yet is waited for,
+    //not counted as free
     private boolean hiddenPortalSpot(ChunkPos chunkPos) {
         ChunkDataManager chunkData = chunkData();
         if (chunkData.getTrailCenter(chunkPos) != 1) return false;
         if (chunkData.getSpawnlessArea(chunkPos) != 1) return false;
-        if (chunkData.getSuspiciousDungeon(chunkPos) <= 0) return false;
+        if (chunkData.getCaveDisturbances(chunkPos) <= 0) return false;
 
         int r = HIDDEN_PORTAL_RING;
         for (int dx = -r; dx <= r; dx++) {

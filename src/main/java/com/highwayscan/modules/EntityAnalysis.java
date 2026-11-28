@@ -93,10 +93,12 @@ public class EntityAnalysis extends Module {
         .build()
     );
 
+    //12, the old profile's value: at 1 a single enderman at y 32 weighs over 600 and every mob
+    //count is far past the mob-count thresholds
     private final Setting<Double> heightPow = sgMobWeights.add(new DoubleSetting.Builder()
         .name("height-pow")
-        .description("Power of the height slope: how steeply a mob's weight rises with its distance from the nether's middle height.")
-        .defaultValue(1)
+        .description("Power of the height slope: how steeply a mob's weight rises with its distance from the nether's middle height (y 75). The higher, the more only mobs far from it are weighed up -- at 1 a mob at y 32 counts nearly 90 times over.")
+        .defaultValue(12)
         .min(0)
         .sliderMax(10)
         .build()
@@ -153,6 +155,9 @@ public class EntityAnalysis extends Module {
     }
 
     private final Set<Integer> hasScannedMobId = new HashSet<>();
+    //the chunks the two mob-count indicators have fired for, this session
+    private final Set<ChunkPos> firedHigh = new HashSet<>();
+    private final Set<ChunkPos> firedVeryHigh = new HashSet<>();
     private Dimension lastDimension = null;
 
     private double playerLastX = Double.NaN;
@@ -326,16 +331,16 @@ public class EntityAnalysis extends Module {
                 double value = mobCount * Math.sqrt(4 - Math.pow(2 * distance / radius, 2));
                 double total = chunkData.getPreExistingMobsCons(pos) + value;
 
-                //As the old analysis had it: the mob-count indicators only for a chunk whose oldChunks
-                //value is below -1, which no chunk ever has -- so they never fire. Kept that way: the
-                //spread counts are far above the thresholds' scale, and making the test reachable
-                //would log off over nearly every mob.
-                if (chunkData.getOldChunk(pos) < -1) {
-                    if (total > detector.highAmountOfEntitiesThreshold.get() && detector.enabled(PortalSkipDetector.Indicator.HighAmountOfEntities)) {
-                        detector.pingOrDc(PortalSkipDetector.Indicator.HighAmountOfEntities, "High amount of entities", pos);
+                //the mob-count indicators, for an old chunk -- once each per chunk: the count only
+                //grows as more chunks around it are spread, and each addition would fire again
+                if (chunkData.getOldChunk(pos) == 1) {
+                    if (total > detector.highAmountOfEntitiesThreshold.get() && detector.enabled(PortalSkipDetector.Indicator.HighAmountOfEntities)
+                        && firedHigh.add(pos)) {
+                        detector.pingOrDc(PortalSkipDetector.Indicator.HighAmountOfEntities, "High amount of entities: " + (int) total, pos);
                     }
-                    if (total > detector.veryHighAmountOfEntitiesThreshold.get() && detector.enabled(PortalSkipDetector.Indicator.VeryHighAmountOfEntities)) {
-                        detector.pingOrDc(PortalSkipDetector.Indicator.VeryHighAmountOfEntities, "Very high amount of entities", pos);
+                    if (total > detector.veryHighAmountOfEntitiesThreshold.get() && detector.enabled(PortalSkipDetector.Indicator.VeryHighAmountOfEntities)
+                        && firedVeryHigh.add(pos)) {
+                        detector.pingOrDc(PortalSkipDetector.Indicator.VeryHighAmountOfEntities, "Very high amount of entities: " + (int) total, pos);
                     }
                 }
 

@@ -33,6 +33,7 @@ import net.minecraft.world.chunk.Palette;
 import net.minecraft.world.chunk.PalettedContainer;
 import net.minecraft.world.chunk.WorldChunk;
 
+import com.highwayscan.data.CaveDisturbances;
 import com.highwayscan.utils.Reactions;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.settings.IntSetting;
@@ -225,6 +226,23 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
+    private final Setting<Boolean> caveDisturbances = sgAir.add(new BoolSetting.Builder()
+        .name("cave-disturbances")
+        .description("The old cave disturbance detector: in old nether chunks, a single plain-air block against cave air with no other plain air around it is a block somebody mined inside a cave. One above cave-disturbance-sus-min-y, or two anywhere, mark the chunk -- the disturbance portal-skip-detector's hidden-portal-spot asks for.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Integer> caveDisturbanceSusMinY = sgAir.add(new IntSetting.Builder()
+        .name("cave-disturbance-sus-min-y")
+        .description("Above this y one cave disturbance is enough to mark the chunk; below it, two are needed.")
+        .defaultValue(32)
+        .min(0)
+        .sliderRange(0, 128)
+        .visible(caveDisturbances::get)
+        .build()
+    );
+
     private final Setting<List<Block>> edgeFilterBlocks = sgEdge.add(new BlockListSetting.Builder()
         .name("edge-filter-blocks")
         .description("Blocks the nether edge scan treats as air.")
@@ -310,6 +328,7 @@ public class ChunkAnalysis extends Module {
     private void forgetOtherWorlds() {
         if (queueWorld.get() != mc.world) {
             toProcess.clear();
+            pendingCaveScans.clear();
             queueWorld = new WeakReference<>(mc.world);
         }
     }
@@ -593,6 +612,8 @@ public class ChunkAnalysis extends Module {
 
         for (ChunkPos pos : processed) clearSurroundingGoals(pos);
 
+        if (deep) retryPendingCaveScans();
+
         //the area scans read what the analysis above has just written, in an order of their own
         AreaAnalysis area = AreaAnalysis.get();
         if (area != null && area.isActive()) area.tick(mc.player.getChunkPos());
@@ -774,13 +795,9 @@ public class ChunkAnalysis extends Module {
             chunkData.putHasStructure(chunkPos);
         }
 
+        //pillars lie on their side in bastions by design
         boolean hasBastion = bastionConfigured && bastionLeft.isEmpty();
-        if (!hasBastion) {
-            //as the old analysis had it: every chunk that is not a bastion gets this mark, which
-            //area-analysis's hidden-portal-spot reads as a disturbance
-            chunkData.putSuspiciousDungeon(chunkPos, 100);
-            if (susPillars > 0) detector.pingOrDc(PortalSkipDetector.Indicator.SusPillar, "Found sus pillar", chunkPos);
-        }
+        if (!hasBastion && susPillars > 0) detector.pingOrDc(PortalSkipDetector.Indicator.SusPillar, "Found sus pillar", chunkPos);
 
         //no spawnable block anywhere in the chunk: the whole column is the gap
         if (maxSpawnable == 0) minSpawnlessStretchInChunk = columnHeight;
@@ -813,7 +830,66 @@ public class ChunkAnalysis extends Module {
             }
         }
 
+        //the cave disturbances read a block beyond the chunk on every side: with the 3x3 loaded, or later
+        if (nether && oldChunk && caveDisturbances.get()) {
+            if (surroundingLoaded) {
+                scanCaveDisturbances(chunkPos);
+            } else {
+                pendingCaveScans.add(chunkPos);
+            }
+        }
+
         if (finder.isActive()) searchEdges(chunkPos, chunk);
+    }
+
+    //--- cave disturbances ------------------------------------------------------------------------------------
+
+    //old nether chunks whose cave scan waits for the chunks around them
+    private final Set<ChunkPos> pendingCaveScans = new HashSet<>();
+    //how many waiting chunks are looked at again in one tick
+    private static final int CAVE_SCANS_PER_TICK = 4;
+
+    private final BlockPos.Mutable cavePos = new BlockPos.Mutable();
+
+    private CaveDisturbances.Kind caveKind(int x, int y, int z) {
+        Block block = mc.world.getBlockState(cavePos.set(x, y, z)).getBlock();
+        if (block == Blocks.AIR) return CaveDisturbances.Kind.AIR;
+        if (block == Blocks.CAVE_AIR) return CaveDisturbances.Kind.CAVE_AIR;
+        return CaveDisturbances.Kind.OTHER;
+    }
+
+    private void scanCaveDisturbances(ChunkPos chunkPos) {
+        List<CaveDisturbances.Spot> spots = CaveDisturbances.find(chunkPos.getStartX(), chunkPos.getStartZ(), SCAN_FLOOR, SCAN_CEILING, this::caveKind);
+        boolean marks = CaveDisturbances.marksChunk(spots, caveDisturbanceSusMinY.get());
+
+        chunkData().putCaveDisturbances(chunkPos, marks ? spots.size() : 0);
+
+        if (marks) {
+            CaveDisturbances.Spot first = spots.get(0);
+            chat.important("[ChunkAnalysis] " + spots.size() + " cave disturbance(s) in " + chunkPos + ", first at " + first.x() + " " + first.y() + " " + first.z());
+        }
+    }
+
+    /** The waiting cave scans whose chunks are all there now; the ones whose own chunk has gone are dropped. */
+    private void retryPendingCaveScans() {
+        if (pendingCaveScans.isEmpty()) return;
+        if (PlayerUtils.getDimension() != Dimension.Nether || !caveDisturbances.get()) {
+            pendingCaveScans.clear();
+            return;
+        }
+
+        int left = CAVE_SCANS_PER_TICK;
+        var it = pendingCaveScans.iterator();
+        while (it.hasNext() && left > 0) {
+            ChunkPos pos = it.next();
+            if (!mc.world.getChunkManager().isChunkLoaded(pos.x, pos.z)) {
+                it.remove();
+            } else if (neighbourChunksLoaded(pos)) {
+                it.remove();
+                scanCaveDisturbances(pos);
+                left--;
+            }
+        }
     }
 
     //how many of the eight blocks round a shaft block differ from it and match their clockwise neighbour

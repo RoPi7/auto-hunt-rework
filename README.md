@@ -377,10 +377,12 @@ errand starts on the way to a goal somebody set (the website's, or PlayerGoal mo
 obsidian, or (`no-portal-on-1.12`) on 1.12 ground. Switching the module on switches on
 `chunk-data-manager`, `chunk-analysis`, `area-analysis` and `entity-analysis`.
 
-Two readings never fire, as in the old addon: `high-amount-of-entities` and
-`very-high-amount-of-entities` test a chunk value no chunk ever has. And every chunk that is not a
-bastion gets the disturbance mark `hidden-portal-spot` asks for, so that combination comes down to
-a trail centre on a spawnless area with no flowing lava in its outer ring.
+`high-amount-of-entities` and `very-high-amount-of-entities` fire for an old chunk whose spread mob
+count passes their threshold, once each per chunk (in the old addon they could never fire). The
+counts are only on that scale with `entity-analysis`'s `height-pow` high -- 12 by default, the old
+profile's value; at 1 a single enderman at y 32 weighs over 600. `hidden-portal-spot` is a trail
+centre on a spawnless area with a cave disturbance (chunk-analysis's `cave-disturbances`, below) and
+no flowing lava in the outer ring of its 5x5.
 
 ### Deep analysis
 
@@ -393,14 +395,20 @@ a trail centre on a spawnless area with no flowing lava in its outer ring.
 - dug shafts (`use-dungeon-stash-analysis`);
 - flowing lava below y 32 (`check-sus-lava-in-1-12-chunks`, `flow-air-below`);
 - air below y 32 or above `air-sus-above` in 1.19 nether chunks (`alert-sus-air-32`, `air-threshold-old-terrain`);
+- cave disturbances (`cave-disturbances`, on), the old cave disturbance detector: in an old nether
+  chunk, a single plain-air block against cave air with no other plain air in the 3x3x3 around it --
+  a block somebody mined inside a cave, since the carvers leave cave air and a broken block leaves
+  plain air. One above `cave-disturbance-sus-min-y` (32), or two anywhere, mark the chunk. The scan
+  waits until the chunks around it are loaded, since it reads a block past the chunk's edge;
+  `hidden-portal-spot` reads this mark;
 - `susBlocks`;
 - mansions (`mansionBlocks`) and bastions (`bastionBlocks`);
 - and while `trail-finder` is on, the edge scan for phase trails (Edge scan group, `phase-chunk-cutoff`).
 
 Block updates of `new-chunk-blocks` (water, lava) mark a chunk as still flowing; `alert-blocks`
 also say so in chat. The block lists default to the old profile's values. The deep readings are kept
-in the region files; the isolated-air and cave-air markers, which only drew on the old radar, are
-not ported.
+in the region files; the isolated-air and cave-air-hole markers, which only drew on the old radar,
+are not ported, nor is the detector's own 3D rendering.
 
 ### Chunk data files
 
