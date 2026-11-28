@@ -47,13 +47,19 @@ slowed down when the server's chunks fall behind, and Meteor's own AutoLog, Auto
 AutoGap and AutoReconnect switched on with the hunt. Each module the hunt switches on has its own
 switch in its "Companion modules" group, all on by default but `toggle-auto-timer`.
 
+Beside the highway scan, `trail-follower` is the old stash hunt without its highway scan: it flies
+after the trail goals themselves, in the nether and the overworld, and investigates the trails it
+passes. See below.
+
 ## Modules
 
 | Module | Purpose |
 | --- | --- |
 | `highway-scan` | The highway scan: flying, trail detection, investigation on foot, the way back, supplies and logoffs. Nether only. `travel-dir` is one of the eight highway headings and is what the flight and the pick of a trail to turn for go by; along a trail, the next goal is the one most in line with the way the trail has been going. The way back ends on the very block the account turned aside at, at the road's standing height. Following is the road: found on the ground, or with the flight off, more than three blocks from the nearest known road's centre line or from its standing height (ElytraFly's `yLevel` + 1) -- after a regear, a rejoin, a flight that started or ended beside the road, a walk another module took it on -- the account stops flying, turns for no trail, and takes the way back to the nearest point of the known network, its column and then the block to stand on there, under the way back's timeouts; it flies on from there. Trail goals in the return area -- the road's own ground ahead of where the account turned aside -- are never picked; an investigation ends when nothing else is left to follow. Outside the nether the hunt pauses; on arriving in a world it gives the inventory four seconds to come in, and an inventory with nothing in it at all is not judged for fifteen seconds. Ancient terrain is detected, saved and drawn like the rest; `filter-ancient` (off) keeps the ancient trail out of the investigation: turn it on when processing is slow, since a chunk the analysis read before all of its blocks arrived looks ancient when it is not. The hunt hides no goal, and deletes goals in one case only: an investigation that reaches `HW-max-investigate-range` without logging off clears every trail goal within 320 blocks (the follow range) of the account before the way back, so the trail it may not follow further is not turned for again; otherwise only the analysis takes a goal out, once the chunks around it have come in, which is what following a trail does to the goals along it; a goal gone that way counts as reached once the account is within `goal-near-chunks` (8) of it. A goal the account gets no nearer to for `timeout-seconds` logs it off, on the way to the trail and along it alike, and a next goal beyond `HW-max-investigate-range` ends the investigation as reaching that range does: a logoff with `log-on-investigate-max-range`, else the sweep and the way back. With `log-debug` on, every pass says why nothing was turned for. `pass-trails-left` and `pass-trails-right` let trails on that side of the road -- left and right as seen along the travel direction -- pass without turning for them; with both ticked the account only flies the highway. |
-| `addon-elytra-fly` | Bounce mode, the highway stuck detector and the set-back recovery. The heading is its `travel-dir`, one of the eight highway headings, set when it turns on: switched on by hand, the account's yaw snapped to the nearest heading; started by HighwayScan, HighwayScan's `travel-dir`. The pitch is the fixed `pitch`; the Dynamic pitch group is obstacle evasion only (flatter `obstacle-pitch` while a block sticks out of the floor ahead). The centre of the road comes from the highway definitions (`NetherHighways`). |
-| `auto-regear` | Regears from a shulker box in the ender chest. See below. |
+| `trail-follower` | Follows the trail goals across open country, nether and overworld, and investigates trails it passes; the other follow modes of the old stash hunt beside it. Baritone's elytra flies in the nether, `addon-elytra-fly` in Pitch40 elsewhere. `better-auto-log` is armed with it. Switching it on switches `highway-scan` off, and the other way round. See below. |
+| `better-auto-log` | Meteor's AutoLog for an account nobody is watching: logs off on low health (`smart` included), on fewer than `min-totems` totems, on untrusted players, 32k and listed entities -- but only once there has been no real keyboard or mouse input for a minute, never in the login queue's waiting room, totems counted only once the server has sent the inventory and not while a regear runs. Every logoff goes through `remote-foundation` as `[AutoLog] <reason>` and switches the module off; `smart-toggle` switches it on again once health is back. |
+| `addon-elytra-fly` | `mode`: **Bounce** (below) or **Pitch40**, the overworld's sawtooth glide between `pitch40-lower-bounds` and `pitch40-upper-bounds` -- the dive at `pitch-down` flattening to `pitch-soar` below `soar-below`, the climb at `pitch-up`, one rocket per climb above `rocket-at` and one every 45 ticks below `emergency-rocket`, rockets from the hotbar or offhand only. Pitch40 leaves the yaw to whoever flies, takes off on its own (a jump, the elytra opened level on the way down) and climbs from a low start on the emergency rockets instead of switching off; it has no stuck detector or recovery. `highway-scan` switches the module to Bounce, `trail-follower` to Pitch40. Bounce: the highway stuck detector and the set-back recovery. The heading is its `travel-dir`, one of the eight highway headings, set when it turns on: switched on by hand, the account's yaw snapped to the nearest heading; started by HighwayScan, HighwayScan's `travel-dir`. The pitch is the fixed `pitch`; the Dynamic pitch group is obstacle evasion only (flatter `obstacle-pitch` while a block sticks out of the floor ahead). The centre of the road comes from the highway definitions (`NetherHighways`). |
+| `auto-regear` | Regears from a shulker box in the ender chest, in the nether or the overworld (never in the end). See below. |
 | `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals. |
 | `chunk-data-manager` | Saves and loads the chunk data as JSON region files under `addon-chunk-data/<Dimension>/`, unloading regions further than `region-max-dist`. |
 | `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. |
@@ -70,9 +76,11 @@ Each module that says anything in chat has a **Chat** settings group with a swit
 
 | Module | Switches |
 | --- | --- |
-| `highway-scan`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
+| `highway-scan`, `trail-follower`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
 | `anchor-alert`, `chunk-data-manager` | `log-important` |
 | `auto-timer`, `chunk-analysis` | `log-debug` |
+
+`better-auto-log` says nothing in chat: its reason is on the disconnect screen and in the game log.
 
 They only switch the chat; the game log is written either way.
 
@@ -105,6 +113,58 @@ request and the last landing, whether the account was on the ground, gliding and
 moment, and the speed it had. Every ten seconds the speed is reported as well -- blocks per second
 over the last second and over the last twenty -- with the count of set-backs so far, so two settings
 can be compared flight for flight.
+
+### Trail follower
+
+`trail-follower` is the old AutoStashHunt less its highway scan. Every `scan-trail-interval` ticks it
+decides; in between it flies.
+
+- **Modes** (`nether-follow-mode`, `overworld-follow-mode`, the end goes by the overworld's):
+  `Recent`, `Old` (1.12) and `Ancient` follow that trail's goals; `Area` the recent trail's goals
+  nearest `area-x`/`area-z`; `PlayerGoal` flies to `player-goal-x`/`player-goal-z` and stays there;
+  `Spiral` and `Grid` fly patterns round `area-x`/`area-z`, counting `spiral-step` / `grid-step` up at
+  each corner reached; `Line` flies `line-predict` chunks ahead along the line of the Line group (the
+  eight rays out of `line-from`, or `line-from` to `line-to`), ahead being the travel direction's way;
+  `Passive` decides nothing and leaves the flight alone; `Stay` stands. The **Centre here** button
+  sets `area-x`/`area-z` to the account and both steps to 0. The website's goal (remote-foundation)
+  takes over from every mode unless `ignore-website-goal`.
+- **Following** (trail modes): the goal best in line with the heading within `max-follow-range`
+  (nether, 257) / `max-follow-range-ow` (320); with `use-close-goal-averaging`, the one nearest the
+  average of the goals within `close-goal-average-radius` chunks of it. The heading is the way the
+  account looks, or with `strict-travel-dir` the travel direction -- `travel-dir-nether` /
+  `travel-dir-overworld`, or with `average-travel-dir` the average bearing from goal to goal over the
+  last `travel-dir-average-count`, eased in from the setting -- and goals more than `keep-ahead-angle`
+  off it are passed over. Nothing in range: the nearest goal within `max-backtrack-range`
+  (Backtracking, given up after `backtrack-timeout-seconds` without getting nearer). Nothing there:
+  **lost** -- `lost-behaviour` LogOff, Stay, or PickRandom (a random heading until
+  `lost-goals-to-follow` goals are in range).
+- A goal counts as reached within 10 chunks in the nether, 13 elsewhere (taxicab), and is then set
+  aside for the run, as is a goal that keeps coming back without being reached. Set aside is in
+  memory only: the follower deletes no goal, the analysis alone takes goals out.
+- **Investigate** (`use-investigate`): a goal more than `investigate-min-angle` off the heading,
+  between `min-investigate-range` and `investigate-activation-range` away, is flown to and the trail
+  followed on from it (`follow-investigated-trail`), the next goal being the one most in line with the
+  way the trail has gone. The investigation goes back to where the account last plainly followed the
+  trail when the trail runs out, leads into the return area (`investigate-return-area-radius`, centred
+  `investigate-return-area-offset` chunks ahead along the travel direction), gets no nearer or stands
+  in one chunk for `investigate-timeout-seconds`, or reaches `max-investigate-range` with nothing left
+  inside it (a logoff with `log-on-investigate-max-range`). Going back sets aside the goals behind
+  that spot within `max-investigate-range`, so the trail is not turned for again at once.
+- **Flight**: in the nether Baritone's elytra process flies to the goal and the follower takes off
+  for it -- a jump where three blocks overhead are free, the elytra opened level on the way down;
+  elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
+  goes into an empty hotbar slot when there is none in the hotbar.
+- **Stuck** (distilled): covering less than `stuck-distance` (15) blocks in `stuck-seconds` (10) while
+  it should be flying walks the account towards its goal with Baritone for `unstuck-walk-seconds` (9)
+  -- once more if it is still under a ceiling -- and takes off again; `stuck-walks-to-log-off` (5)
+  walks in a row without a flight getting anywhere log off. The old dig, ledge-step and escape
+  mechanics are not ported.
+- **Supplies**: as highway-scan -- AutoRegear's needs, plus firework rockets (both flights burn them;
+  put them on `regear-items` so the regear fetches them) -- with `refill-on-empty` and
+  `log-off-when-unsupplied`. A regear and an elytra swap must not start in the air, so the follower
+  first glides down at pitch 30 and lands. Nothing of it in the end.
+- Not ported: explore areas, skip goals and trail centres, phase trails, packet areas, the priority
+  system, MakePortal and the home dimension, the portal errand; their data is not in this addon.
 
 ### AutoRegear
 
@@ -182,7 +242,8 @@ main menu too.
 - **Heartbeat** (`player-state-interval-ms`, 1000): `/postPlayerState` with position, view, speed and
   the hunt's state -- status (Following / Investigating / Backtracking), goal, return spot, travel
   direction, investigate settings. The old hunt's other fields carry what this hunt has (one mode,
-  `ScanHighway`) or values that change nothing (no filter, keep-ahead 180, no errand). The status is
+  `ScanHighway`) or values that change nothing (no filter, keep-ahead 180, no errand); while
+  `trail-follower` runs they carry its modes, travel directions, ranges and status instead. The status is
   `Regearing`, `Hunting` or `Online`; offline it is the logoff message, else `Offline`, sent once
   and again only when it changes.
 - **Session commands** (`session-command-interval-ms`, 5000): `/getSessionCommand` --

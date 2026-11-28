@@ -340,7 +340,7 @@ public class BounceMode {
             && !player.hasStatusEffect(StatusEffects.LEVITATION);
     }
 
-    private static boolean startGliding(ClientPlayerEntity player) {
+    static boolean startGliding(ClientPlayerEntity player) {
         for (EquipmentSlot slot : EquipmentSlot.VALUES) {
             if (LivingEntity.canGlideWith(player.getEquippedStack(slot), slot)) {
                 MeteorClient.mc.executeSync(player::startGliding);

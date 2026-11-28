@@ -436,6 +436,12 @@ public class HighwayScan extends Module {
     public void onActivate() {
         if (!Pathing.require(this, chat)) return;
 
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) {
+            chat.important("[HighwayScan] switching trail-follower off: the two would fight over the account");
+            follower.toggle();
+        }
+
         resetState();
 
         AutoRegear regear = regear();

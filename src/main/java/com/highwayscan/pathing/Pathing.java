@@ -84,6 +84,20 @@ public final class Pathing {
         if (available()) BaritoneBridge.pathTo(target);
     }
 
+    /**
+     * Drops whatever Baritone was doing and has its elytra process fly to these x and z: the nether's
+     * flight, which plans a way through the terrain. It flies once the account glides; getting it
+     * into the air is the caller's.
+     */
+    public static void elytraTo(int x, int z) {
+        if (available()) BaritoneBridge.elytraTo(x, z);
+    }
+
+    /** Whether Baritone's elytra process is flying, or still means to. */
+    public static boolean elytraActive() {
+        return available() && BaritoneBridge.elytraActive();
+    }
+
     /** Stops Baritone, goal and path. */
     public static void cancel() {
         if (available()) BaritoneBridge.cancel();

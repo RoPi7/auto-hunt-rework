@@ -1,0 +1,2093 @@
+package com.highwayscan.modules;
+
+import com.highwayscan.HighwayScanAddon;
+import com.highwayscan.data.TrailGoals;
+import com.highwayscan.modules.elytrafly.AddonElytraFly;
+import com.highwayscan.pathing.Pathing;
+import com.highwayscan.utils.ChatLog;
+import com.highwayscan.utils.Heading;
+import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.gui.GuiTheme;
+import meteordevelopment.meteorclient.gui.widgets.WWidget;
+import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
+import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
+import meteordevelopment.meteorclient.settings.BoolSetting;
+import meteordevelopment.meteorclient.settings.DoubleSetting;
+import meteordevelopment.meteorclient.settings.EnumSetting;
+import meteordevelopment.meteorclient.settings.IntSetting;
+import meteordevelopment.meteorclient.settings.Setting;
+import meteordevelopment.meteorclient.settings.SettingGroup;
+import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.systems.modules.Modules;
+import meteordevelopment.meteorclient.systems.modules.combat.AutoEXP;
+import meteordevelopment.meteorclient.systems.modules.combat.AutoTotem;
+import meteordevelopment.meteorclient.systems.modules.combat.KillAura;
+import meteordevelopment.meteorclient.systems.modules.misc.AutoReconnect;
+import meteordevelopment.meteorclient.systems.modules.player.AutoEat;
+import meteordevelopment.meteorclient.systems.modules.player.AutoGap;
+import meteordevelopment.meteorclient.utils.misc.input.Input;
+import meteordevelopment.meteorclient.utils.player.FindItemResult;
+import meteordevelopment.meteorclient.utils.player.InvUtils;
+import meteordevelopment.meteorclient.utils.player.PlayerUtils;
+import meteordevelopment.meteorclient.utils.world.Dimension;
+import meteordevelopment.meteorclient.utils.world.TickRate;
+import meteordevelopment.orbit.EventHandler;
+import net.minecraft.block.Blocks;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * The trail follower: the old AutoStashHunt without its highway scan, which is highway-scan's now.
+ *
+ * The account flies after the trail goals the chunk analysis writes -- the recent, 1.12 or ancient
+ * trail, per dimension -- picking each time the goal best in line with the way it is heading within
+ * follow range. Nothing in range: the nearest goal within max-backtrack-range is flown to
+ * (Backtracking); nothing there either and the account is lost, which logs off, stands, or flies off
+ * at a random heading until there is something to follow again. A goal passed behind the account is
+ * investigated: flown to and followed goal by goal, then back to where the account turned aside.
+ *
+ * Beside the trail modes: PlayerGoal (a fixed goal), Area (the recent trail's goals nearest a
+ * centre), Spiral and Grid (patterns round a centre), Line (a line from the settings), Passive and
+ * Stay. The website's goal, set through the remote foundation, takes over from every mode.
+ *
+ * In the nether Baritone's elytra process flies, and the follower takes off for it; elsewhere the
+ * addon's elytra fly in Pitch40, steered at the goal. Getting nowhere for stuck-seconds walks the
+ * account towards its goal with Baritone for a while and takes off again; stuck-walks-to-log-off of
+ * those in a row log it off. better-auto-log is armed with the run, and every logoff goes through
+ * the remote foundation.
+ */
+public class TrailFollower extends Module {
+    public final SettingGroup sgGeneral = settings.getDefaultGroup();
+    public final SettingGroup sgFollowing = settings.createGroup("Following");
+    public final SettingGroup sgInvestigate = settings.createGroup("Investigate");
+    public final SettingGroup sgArea = settings.createGroup("Player goal, area, spiral, grid");
+    public final SettingGroup sgLine = settings.createGroup("Line");
+    public final SettingGroup sgStuck = settings.createGroup("Stuck handling");
+    public final SettingGroup sgSupplies = settings.createGroup("Supplies");
+    public final SettingGroup sgSafety = settings.createGroup("Safety");
+    public final SettingGroup sgCompanions = settings.createGroup("Companion modules");
+
+    //how many ticks a shortage has to stand before the follower acts on it, and how long after the
+    //last rocket a regear may start
+    private static final int SHORTAGE_TICKS = 20;
+    private static final int REGEAR_DELAY_AFTER_ROCKET = 30;
+
+    //kill aura comes on for a hit below this speed, and goes off this long after the last hit
+    private static final double KILL_AURA_MAX_SPEED_KMH = 20;
+    private static final int KILL_AURA_OFF_AFTER_TICKS = 20 * 5;
+
+    //how near, in chunks (taxicab), a goal counts as reached: in the nether, elsewhere, the first
+    //goal of an investigation in the nether, the way back from an investigation, and a spiral's corner
+    private static final int GOAL_REACHED_CHUNKS_NETHER = 10;
+    private static final int INVESTIGATE_REACHED_CHUNKS_NETHER = 3;
+    private static final int GOAL_REACHED_CHUNKS_OVERWORLD = 13;
+    private static final int RETURN_REACHED_CHUNKS = 3;
+    private static final int SPIRAL_REACHED_CHUNKS = 7;
+
+    //a PickRandom run's goal: far enough down the heading not to be reached between two decisions,
+    //and inside the world wherever it set off from
+    private static final int LOST_TRAVEL_DISTANCE = 10_000;
+    private static final int WORLD_EDGE = 29_000_000;
+
+    //the same goal picked this many times in the last few decisions is one the account cannot get
+    //at: it is set aside
+    private static final int SAME_GOAL_LIMIT = 3;
+    private static final int LAST_GOALS = 8;
+
+    //a world comes a moment before its inventory does
+    private static final int JOIN_GRACE_TICKS = 20 * 4;
+    private static final int EMPTY_INVENTORY_GRACE_TICKS = 20 * 15;
+
+    //the takeoff for Baritone's elytra: a jump, and the elytra opened on the way down
+    private static final int JUMP_RETRY_TICKS = 20;
+    private static final int OPEN_WINDOW_TICKS = 20;
+    private static final int OPEN_RETRY_TICKS = 3;
+    //room over the head a takeoff needs
+    private static final int TAKEOFF_HEADROOM = 3;
+    //how long Baritone's elytra process may stay idle before it is asked again for the same goal
+    private static final int ELYTRA_RESTART_TICKS = 40;
+
+    //the glide down before a regear or an elytra swap, which must not start in the air
+    private static final float LANDING_PITCH = 30;
+
+    // General
+
+    public enum FollowMode { Recent, Old, Ancient, PlayerGoal, Area, Spiral, Grid, Line, Passive, Stay }
+
+    public enum LostBehaviour { LogOff, Stay, PickRandom }
+
+    public enum Status { Following, Backtracking, Investigating, Lost }
+
+    public enum GridDirection { Positive, Negative }
+
+    public final Setting<FollowMode> netherFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
+        .name("nether-follow-mode")
+        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand.")
+        .defaultValue(FollowMode.Recent)
+        .build()
+    );
+
+    public final Setting<FollowMode> overworldFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
+        .name("overworld-follow-mode")
+        .description("What to follow in the overworld and the end; the same choices as nether-follow-mode.")
+        .defaultValue(FollowMode.Recent)
+        .build()
+    );
+
+    public final Setting<Boolean> useInvestigate = sgGeneral.add(new BoolSetting.Builder()
+        .name("use-investigate")
+        .description("Investigate trail goals passed behind the account: fly to them, follow that trail and come back to where the account turned aside.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<LostBehaviour> lostBehaviour = sgGeneral.add(new EnumSetting.Builder<LostBehaviour>()
+        .name("lost-behaviour")
+        .description("What to do when there is nothing left to follow, not even within max-backtrack-range. LogOff: log off. Stay: stand and wait. PickRandom: fly off at a random heading until there is something to follow.")
+        .defaultValue(LostBehaviour.LogOff)
+        .build()
+    );
+
+    public final Setting<Integer> lostGoalsToFollow = sgGeneral.add(new IntSetting.Builder()
+        .name("lost-goals-to-follow")
+        .description("How many goals have to be inside follow range before a PickRandom run gives up its heading and follows them: one stray chunk is not worth turning round for.")
+        .defaultValue(3)
+        .min(1)
+        .sliderRange(1, 20)
+        .visible(() -> lostBehaviour.get() == LostBehaviour.PickRandom)
+        .build()
+    );
+
+    public final Setting<Boolean> ignoreWebsiteGoal = sgGeneral.add(new BoolSetting.Builder()
+        .name("ignore-website-goal")
+        .description("Do not fly to the goal the website set through remote-foundation; follow the mode instead.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Integer> scanInterval = sgGeneral.add(new IntSetting.Builder()
+        .name("scan-trail-interval")
+        .description("Ticks between two decisions.")
+        .defaultValue(45)
+        .min(1)
+        .sliderRange(1, 200)
+        .build()
+    );
+
+    // Following
+
+    public final Setting<Integer> maxFollowRange = sgFollowing.add(new IntSetting.Builder()
+        .name("max-follow-range")
+        .description("How far away, in blocks, a goal may be to be followed, in the nether.")
+        .defaultValue(257)
+        .min(16)
+        .sliderRange(16, 2000)
+        .build()
+    );
+
+    public final Setting<Integer> maxFollowRangeOw = sgFollowing.add(new IntSetting.Builder()
+        .name("max-follow-range-ow")
+        .description("How far away, in blocks, a goal may be to be followed, in the overworld and the end.")
+        .defaultValue(320)
+        .min(16)
+        .sliderRange(16, 2000)
+        .build()
+    );
+
+    public final Setting<Integer> maxBacktrackRange = sgFollowing.add(new IntSetting.Builder()
+        .name("max-backtrack-range")
+        .description("With nothing in follow range, how far away, in blocks, the nearest goal may be to be flown back to (Backtracking). Nothing within it: lost.")
+        .defaultValue(2400)
+        .min(0)
+        .sliderRange(0, 10000)
+        .build()
+    );
+
+    public final Setting<Integer> backtrackTimeoutSeconds = sgFollowing.add(new IntSetting.Builder()
+        .name("backtrack-timeout-seconds")
+        .description("How long a flight back to a goal may go without getting any nearer before that goal is set aside and the trail followed again. 0 waits for ever.")
+        .defaultValue(45)
+        .min(0)
+        .sliderRange(0, 300)
+        .build()
+    );
+
+    public final Setting<Heading> travelDirNether = sgFollowing.add(new EnumSetting.Builder<Heading>()
+        .name("travel-dir-nether")
+        .description("The direction of travel in the nether: what strict-travel-dir judges goals by, where average-travel-dir starts from, and the side the investigate return area lies on.")
+        .defaultValue(Heading.South)
+        .build()
+    );
+
+    public final Setting<Heading> travelDirOverworld = sgFollowing.add(new EnumSetting.Builder<Heading>()
+        .name("travel-dir-overworld")
+        .description("The direction of travel in the overworld and the end, as travel-dir-nether.")
+        .defaultValue(Heading.South)
+        .build()
+    );
+
+    public final Setting<Boolean> strictTravelDir = sgFollowing.add(new BoolSetting.Builder()
+        .name("strict-travel-dir")
+        .description("Judge goals by the travel direction rather than by the way the account is looking, and pass over goals more than keep-ahead-angle off it.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Integer> keepAheadAngle = sgFollowing.add(new IntSetting.Builder()
+        .name("keep-ahead-angle")
+        .description("With strict-travel-dir, goals more than this many degrees off the travel direction count as behind and are not followed or flown back to. 90 is the half circle ahead, 180 all round.")
+        .defaultValue(90)
+        .range(0, 180)
+        .sliderRange(0, 180)
+        .visible(strictTravelDir::get)
+        .build()
+    );
+
+    public final Setting<Boolean> averageTravelDir = sgFollowing.add(new BoolSetting.Builder()
+        .name("average-travel-dir")
+        .description("Take the travel direction from the trail itself: the average bearing from each goal followed to the next, over the last travel-dir-average-count, eased in from the travel-dir setting.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Integer> travelDirAverageCount = sgFollowing.add(new IntSetting.Builder()
+        .name("travel-dir-average-count")
+        .description("How many goal-to-goal bearings average-travel-dir averages over.")
+        .defaultValue(150)
+        .min(1)
+        .sliderRange(1, 300)
+        .visible(averageTravelDir::get)
+        .build()
+    );
+
+    public final Setting<Boolean> useCloseGoalAveraging = sgFollowing.add(new BoolSetting.Builder()
+        .name("use-close-goal-averaging")
+        .description("Of the goals within close-goal-average-radius chunks of the one best in line, fly to the one nearest their average, so a single stray goal does not swing the account round.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Integer> closeGoalAverageRadius = sgFollowing.add(new IntSetting.Builder()
+        .name("close-goal-average-radius")
+        .description("The radius, in chunks, use-close-goal-averaging averages over.")
+        .defaultValue(1)
+        .min(1)
+        .sliderRange(1, 100)
+        .visible(useCloseGoalAveraging::get)
+        .build()
+    );
+
+    // Investigate
+
+    public final Setting<Integer> maxInvestigateRange = sgInvestigate.add(new IntSetting.Builder()
+        .name("max-investigate-range")
+        .description("How far from where the account turned aside, in blocks, an investigation may go.")
+        .defaultValue(1800)
+        .min(0)
+        .sliderRange(0, 10000)
+        .build()
+    );
+
+    public final Setting<Integer> minInvestigateRange = sgInvestigate.add(new IntSetting.Builder()
+        .name("min-investigate-range")
+        .description("How far away, in blocks, a goal behind has to be to count as passed.")
+        .defaultValue(400)
+        .min(0)
+        .sliderRange(0, 10000)
+        .build()
+    );
+
+    public final Setting<Integer> investigateActivationRange = sgInvestigate.add(new IntSetting.Builder()
+        .name("investigate-activation-range")
+        .description("How far away, in blocks, a passed goal may be to start an investigation.")
+        .defaultValue(600)
+        .min(0)
+        .sliderRange(0, 10000)
+        .build()
+    );
+
+    public final Setting<Integer> investigateMinAngle = sgInvestigate.add(new IntSetting.Builder()
+        .name("investigate-min-angle")
+        .description("How many degrees off the heading a goal has to lie to count as behind.")
+        .defaultValue(130)
+        .range(0, 180)
+        .sliderRange(0, 180)
+        .build()
+    );
+
+    public final Setting<Integer> investigateTimeoutSeconds = sgInvestigate.add(new IntSetting.Builder()
+        .name("investigate-timeout-seconds")
+        .description("How long a leg of an investigation may go without getting any nearer to its goal, or the account stand in one chunk, before the investigation is given up and the account goes back. 0 waits for ever.")
+        .defaultValue(25)
+        .min(0)
+        .sliderRange(0, 120)
+        .build()
+    );
+
+    public final Setting<Boolean> followInvestigatedTrail = sgInvestigate.add(new BoolSetting.Builder()
+        .name("follow-investigated-trail")
+        .description("On reaching an investigation goal, follow the trail on goal by goal before going back. Off: the first goal is the whole of the investigation.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Double> investigateReturnAreaRadius = sgInvestigate.add(new DoubleSetting.Builder()
+        .name("investigate-return-area-radius")
+        .description("Radius in chunks of the area ahead of where the account turned aside: ground the trail already covers. An investigation whose next goal lies in it goes back.")
+        .defaultValue(58)
+        .min(1)
+        .sliderRange(1, 200)
+        .build()
+    );
+
+    public final Setting<Double> returnAreaOffsetDist = sgInvestigate.add(new DoubleSetting.Builder()
+        .name("investigate-return-area-offset")
+        .description("How far ahead along the travel direction, in chunks, that area is centred; negative puts it behind.")
+        .defaultValue(60)
+        .sliderRange(-200, 200)
+        .build()
+    );
+
+    public final Setting<Boolean> logOnInvestigateMax = sgInvestigate.add(new BoolSetting.Builder()
+        .name("log-on-investigate-max-range")
+        .description("Log off once an investigation reaches max-investigate-range with the trail still going on. Off: the account goes back to where it turned aside.")
+        .defaultValue(false)
+        .build()
+    );
+
+    // Player goal, area, spiral, grid
+
+    public final Setting<Integer> playerGoalX = sgArea.add(new IntSetting.Builder()
+        .name("player-goal-x")
+        .description("PlayerGoal: the x to fly to, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Integer> playerGoalZ = sgArea.add(new IntSetting.Builder()
+        .name("player-goal-z")
+        .description("PlayerGoal: the z to fly to, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Integer> areaX = sgArea.add(new IntSetting.Builder()
+        .name("area-x")
+        .description("The centre of Area, Spiral and Grid: x, in blocks. The \"Centre here\" button sets it to where the account is.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Integer> areaZ = sgArea.add(new IntSetting.Builder()
+        .name("area-z")
+        .description("The centre of Area, Spiral and Grid: z, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Integer> spiralStep = sgArea.add(new IntSetting.Builder()
+        .name("spiral-step")
+        .description("Spiral: the corner flown to next. Counts up as corners are reached; \"Centre here\" puts it back to 0.")
+        .defaultValue(0)
+        .min(0)
+        .sliderRange(0, 1000)
+        .build()
+    );
+
+    public final Setting<Integer> spiralWidth = sgArea.add(new IntSetting.Builder()
+        .name("spiral-width")
+        .description("Spiral: how far apart, in chunks, two turns of the spiral are.")
+        .defaultValue(32)
+        .min(1)
+        .sliderRange(1, 1000)
+        .build()
+    );
+
+    public final Setting<Integer> gridUpper = sgArea.add(new IntSetting.Builder()
+        .name("grid-upper")
+        .description("Grid: the one edge of the strip, as a chunk coordinate across the grid's direction.")
+        .defaultValue(0)
+        .sliderRange(-1000, 1000)
+        .build()
+    );
+
+    public final Setting<Integer> gridLower = sgArea.add(new IntSetting.Builder()
+        .name("grid-lower")
+        .description("Grid: the other edge of the strip, as a chunk coordinate across the grid's direction.")
+        .defaultValue(0)
+        .sliderRange(-1000, 1000)
+        .build()
+    );
+
+    public final Setting<Integer> gridWidth = sgArea.add(new IntSetting.Builder()
+        .name("grid-width")
+        .description("Grid: how far apart, in chunks, two passes of the grid are.")
+        .defaultValue(0)
+        .min(0)
+        .sliderRange(0, 1000)
+        .build()
+    );
+
+    public final Setting<Integer> gridStep = sgArea.add(new IntSetting.Builder()
+        .name("grid-step")
+        .description("Grid: the turn flown to next. Counts up as turns are reached.")
+        .defaultValue(0)
+        .min(0)
+        .sliderRange(0, 1000)
+        .build()
+    );
+
+    public final Setting<Boolean> gridHorizontal = sgArea.add(new BoolSetting.Builder()
+        .name("grid-horizontal")
+        .description("Grid: the passes run along x (on) or along z (off).")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<GridDirection> gridDirection = sgArea.add(new EnumSetting.Builder<GridDirection>()
+        .name("grid-direction")
+        .description("Grid: which way along its axis the grid advances from the centre.")
+        .defaultValue(GridDirection.Positive)
+        .build()
+    );
+
+    public final Setting<Boolean> gridDiagonal = sgArea.add(new BoolSetting.Builder()
+        .name("grid-diagonal")
+        .description("Grid: offset the upper edge's turns by the strip's width, so the passes run on the diagonal.")
+        .defaultValue(true)
+        .build()
+    );
+
+    // Line
+
+    public final Setting<Integer> lineFromX = sgLine.add(new IntSetting.Builder()
+        .name("line-from-x")
+        .description("Start of the line: x, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Integer> lineFromZ = sgLine.add(new IntSetting.Builder()
+        .name("line-from-z")
+        .description("Start of the line: z, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .build()
+    );
+
+    public final Setting<Boolean> lineTo = sgLine.add(new BoolSetting.Builder()
+        .name("line-to")
+        .description("One line from line-from to line-to, instead of the axes and diagonals through line-from.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Integer> lineToX = sgLine.add(new IntSetting.Builder()
+        .name("line-to-x")
+        .description("End of the line: x, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(lineTo::get)
+        .build()
+    );
+
+    public final Setting<Integer> lineToZ = sgLine.add(new IntSetting.Builder()
+        .name("line-to-z")
+        .description("End of the line: z, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(lineTo::get)
+        .build()
+    );
+
+    public final Setting<Integer> linePredict = sgLine.add(new IntSetting.Builder()
+        .name("line-predict")
+        .description("How many chunks ahead along the line the goal is put, measured from where the account meets the line; ahead is the travel direction's way along it.")
+        .defaultValue(8)
+        .min(1)
+        .sliderRange(1, 64)
+        .build()
+    );
+
+    // Stuck handling
+
+    public final Setting<Integer> stuckDistance = sgStuck.add(new IntSetting.Builder()
+        .name("stuck-distance")
+        .description("Covering less than this many blocks in stuck-seconds while it should be flying counts as stuck.")
+        .defaultValue(15)
+        .min(1)
+        .sliderRange(1, 200)
+        .build()
+    );
+
+    public final Setting<Integer> stuckSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("stuck-seconds")
+        .description("The time stuck-distance has to be covered in.")
+        .defaultValue(10)
+        .min(1)
+        .sliderRange(1, 120)
+        .build()
+    );
+
+    public final Setting<Integer> unstuckWalkSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("unstuck-walk-seconds")
+        .description("How long a stuck account walks towards its goal with Baritone before it takes off again; a walk still under a ceiling then goes on for as long again, once.")
+        .defaultValue(9)
+        .min(1)
+        .sliderRange(1, 60)
+        .build()
+    );
+
+    public final Setting<Integer> stuckWalksToLogOff = sgStuck.add(new IntSetting.Builder()
+        .name("stuck-walks-to-log-off")
+        .description("How many unstuck walks in a row, with no flight getting anywhere in between, before the account logs off. 0 never logs off for it.")
+        .defaultValue(5)
+        .min(0)
+        .sliderRange(0, 20)
+        .build()
+    );
+
+    // Supplies
+
+    public final Setting<Boolean> refillOnEmpty = sgSupplies.add(new BoolSetting.Builder()
+        .name("refill-on-empty")
+        .description("Regear from the ender chest when the account is short of something AutoRegear says it has to carry, or of firework rockets: both flights burn them. The account lands first. One regear per shortage.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> logOffWhenUnsupplied = sgSupplies.add(new BoolSetting.Builder()
+        .name("log-off-when-unsupplied")
+        .description("Log off when the account is short of something and nothing can be done about it: refill-on-empty is off, the regear came back without it, or there is no ender chest to regear from.")
+        .defaultValue(true)
+        .build()
+    );
+
+    // Safety
+
+    public final Setting<Boolean> logOnStandingInPortal = sgSafety.add(new BoolSetting.Builder()
+        .name("log-on-standing-in-portal")
+        .description("Logs off after standing in a portal for portal-logoff-delay.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Double> portalLogoffDelay = sgSafety.add(new DoubleSetting.Builder()
+        .name("portal-logoff-delay")
+        .description("Seconds the account has to stand in a portal before it logs off; a portal merely flown through does not count.")
+        .defaultValue(2)
+        .min(0)
+        .sliderRange(0, 5)
+        .visible(logOnStandingInPortal::get)
+        .build()
+    );
+
+    public final Setting<Boolean> lagPause = sgSafety.add(new BoolSetting.Builder()
+        .name("lag-pause")
+        .description("Pauses the follower while the server has not ticked for a second.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> stayOnWhenDisconnected = sgSafety.add(new BoolSetting.Builder()
+        .name("stay-on-when-disconnected")
+        .description("Keep the module on through a logoff of its own, so it carries on wherever the account comes back. Off, a logoff switches it off too.")
+        .defaultValue(true)
+        .build()
+    );
+
+    // Companion modules
+
+    public final Setting<Boolean> toggleBetterAutoLog = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-better-auto-log")
+        .description("Switch the addon's better-auto-log on with the follower: the logoff on low health, totems and players, once nobody has touched the keyboard or mouse for a minute.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoTotem = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-totem")
+        .description("Switch Meteor's AutoTotem on with the follower.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoEat = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-eat")
+        .description("Switch Meteor's AutoEat on with the follower.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoGap = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-gap")
+        .description("Switch Meteor's AutoGap on with the follower.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoReconnect = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-reconnect")
+        .description("Switch Meteor's AutoReconnect on with the follower, so a kick or a lag-out is followed by a rejoin.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoExp = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-exp")
+        .description("Switch Meteor's AutoEXP on with the follower.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleChunkDataManager = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-chunk-data-manager")
+        .description("Switch the addon's chunk-data-manager on with the follower. There are no goals to follow without it.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleChunkAnalysis = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-chunk-analysis")
+        .description("Switch the addon's chunk-analysis on with the follower. No trail goals are written without it.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleAutoTimer = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-auto-timer")
+        .description("Switch the addon's auto-timer on with the follower.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Boolean> toggleKillAura = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-kill-aura")
+        .description("Switch Meteor's KillAura on when the account takes damage while moving slower than 20 km/h -- on foot, or brought down -- and off again five seconds after the last hit.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final ChatLog chat = ChatLog.both(this);
+
+    public Status status = Status.Following;
+
+    //the goal flown at, where an investigation turned aside and the way the account was heading
+    //there, and the ground ahead of that spot an investigation goes back from
+    public ChunkPos goal = null;
+    public ChunkPos returnGoal = null;
+    public float returnYaw = 0;
+    private final Set<ChunkPos> returnArea = new HashSet<>();
+
+    private ChunkDataManager chunkData;
+    private TrailGoals trails;
+
+    public TrailFollower() {
+        super(HighwayScanAddon.CATEGORY, "trail-follower", "Flies after trails of previously loaded chunks, investigates the ones it passes, and the other follow modes of the old stash hunt.");
+    }
+
+    public static TrailFollower get() {
+        return Modules.get().get(TrailFollower.class);
+    }
+
+    private ChunkDataManager chunkData() {
+        if (chunkData == null) chunkData = Modules.get().get(ChunkDataManager.class);
+        return chunkData;
+    }
+
+    public TrailGoals trails() {
+        if (trails == null) trails = new TrailGoals(chunkData());
+        return trails;
+    }
+
+    private AddonElytraFly efly() {
+        return Modules.get().get(AddonElytraFly.class);
+    }
+
+    private AutoRegear regear() {
+        return Modules.get().get(AutoRegear.class);
+    }
+
+    private boolean inNether() {
+        return PlayerUtils.getDimension() == Dimension.Nether;
+    }
+
+    //--- the mode and the travel direction --------------------------------------------------------------
+
+    /** The follow mode of the dimension the account is in. */
+    public FollowMode currentMode() {
+        return inNether() ? netherFollowMode.get() : overworldFollowMode.get();
+    }
+
+    private static TrailGoals.Source sourceOf(FollowMode mode) {
+        return switch (mode) {
+            case Old -> TrailGoals.Source.Old;
+            case Ancient -> TrailGoals.Source.Ancient;
+            default -> TrailGoals.Source.Recent;
+        };
+    }
+
+    private static boolean followsTrail(FollowMode mode) {
+        return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.Ancient || mode == FollowMode.Area;
+    }
+
+    private int followRange() {
+        return inNether() ? maxFollowRange.get() : maxFollowRangeOw.get();
+    }
+
+    private int reachedChunks() {
+        return inNether() ? GOAL_REACHED_CHUNKS_NETHER : GOAL_REACHED_CHUNKS_OVERWORLD;
+    }
+
+    /** The travel-dir setting of the dimension the account is in. */
+    public Setting<Heading> travelDirSetting() {
+        return inNether() ? travelDirNether : travelDirOverworld;
+    }
+
+    //the bearings from each goal followed to the next, oldest first, and the last goal measured from
+    private final List<Double> travelBearings = new ArrayList<>();
+    private ChunkPos lastBearingGoal = null;
+
+    /** The travel direction as a yaw: the trail's average bearing with average-travel-dir, else the setting's heading. */
+    public double travelYaw() {
+        double setting = travelDirSetting().get().yaw();
+        if (!averageTravelDir.get()) return setting;
+
+        //padded with the setting up to the count, so a fresh run eases into the trail's way
+        int count = Math.max(1, travelDirAverageCount.get());
+        int missing = Math.max(0, count - travelBearings.size());
+
+        double sumX = missing * -Math.sin(Math.toRadians(setting));
+        double sumZ = missing * Math.cos(Math.toRadians(setting));
+        for (double bearing : travelBearings) {
+            sumX += -Math.sin(Math.toRadians(bearing));
+            sumZ += Math.cos(Math.toRadians(bearing));
+        }
+
+        return MathHelper.wrapDegrees(-Math.toDegrees(Math.atan2(sumX, sumZ)));
+    }
+
+    private double travelDirX() {
+        return -Math.sin(Math.toRadians(travelYaw()));
+    }
+
+    private double travelDirZ() {
+        return Math.cos(Math.toRadians(travelYaw()));
+    }
+
+    /** Records the bearing to a goal newly followed, for average-travel-dir. */
+    private void noteFollowedGoal(ChunkPos next) {
+        if (next == null) return;
+        if (lastBearingGoal != null && !lastBearingGoal.equals(next)) {
+            travelBearings.add(TrailGoals.yawTowards(next.getCenterX() - lastBearingGoal.getCenterX(), next.getCenterZ() - lastBearingGoal.getCenterZ()));
+            int count = Math.max(1, travelDirAverageCount.get());
+            while (travelBearings.size() > count) travelBearings.remove(0);
+        }
+        lastBearingGoal = next;
+    }
+
+    /** The heading goals are judged by: the travel direction with strict-travel-dir, else the way the account looks. */
+    private double headingYaw() {
+        return strictTravelDir.get() ? travelYaw() : MathHelper.wrapDegrees(mc.player.getYaw());
+    }
+
+    /** With strict-travel-dir, a goal more than keep-ahead-angle off the travel direction is behind. */
+    private boolean behindTravelDir(ChunkPos chunk) {
+        if (!strictTravelDir.get()) return false;
+        double off = Math.abs(TrailGoals.angleDiff(travelYaw(),
+            TrailGoals.yawTowards(chunk.getCenterX() - mc.player.getX(), chunk.getCenterZ() - mc.player.getZ())));
+        return off > keepAheadAngle.get();
+    }
+
+    //--- activation ------------------------------------------------------------------------------------------
+
+    private int intervalCounter = 0;
+    private int tickCounter = 0;
+    private boolean armCompanionsNextTick = false;
+
+    @Override
+    public void onActivate() {
+        if (!Pathing.require(this, chat)) return;
+
+        HighwayScan scan = HighwayScan.get();
+        if (scan != null && scan.isActive()) {
+            chat.important("[TrailFollower] switching highway-scan off: the two would fight over the account");
+            scan.toggle();
+        }
+
+        resetState();
+
+        AutoRegear regear = regear();
+        if (regear != null) regear.currentlyRegearing = false;
+
+        //the companions come on with the first tick: Meteor calls onActivate for every active module
+        //at each world join from inside the loop that subscribes them
+        armCompanionsNextTick = true;
+
+        chat.debug("[TrailFollower] starting from a clean slate, following " + currentMode());
+    }
+
+    @Override
+    public void onDeactivate() {
+        if (mc.player != null) {
+            Pathing.cancel();
+            releaseMovementKeys();
+        }
+
+        AddonElytraFly efly = efly();
+        if (efly != null && efly.isActive()) efly.toggle();
+
+        KillAura killAura = Modules.get().get(KillAura.class);
+        if (fighting && killAura != null && killAura.isActive()) killAura.toggle();
+
+        resetState();
+    }
+
+    /** Everything the follower keeps between ticks, back to the start; run on activation and deactivation alike. */
+    private void resetState() {
+        status = Status.Following;
+        goal = null;
+        returnGoal = null;
+        returnYaw = 0;
+        returnArea.clear();
+        trailSpot = null;
+        trailSpotYaw = 0;
+        investigateInitialGoalReached = false;
+        setAside.clear();
+        lastGoals.clear();
+        travelBearings.clear();
+        lastBearingGoal = null;
+        pickedRandomDirection = false;
+        lostYaw = 0;
+        playerGoalAnnounced = false;
+        intervalCounter = scanInterval.get() - 3;
+        tickCounter = 0;
+        armCompanionsNextTick = false;
+        elytraGoal = null;
+        elytraAskedAt = Integer.MIN_VALUE / 2;
+        lastJumpAt = Integer.MIN_VALUE / 2;
+        lastOpenAt = Integer.MIN_VALUE / 2;
+        unstuckWalkTicks = 0;
+        unstuckWalkExtended = false;
+        stuckWalks = 0;
+        stuckCheckPos = null;
+        stuckCheckTicks = 0;
+        landingFor = null;
+        lastRocketAt = 0;
+        lastRocketCount = 99;
+        shortageTicks = 0;
+        regearTried = false;
+        fighting = false;
+        portalTicks = 0;
+        lastHealth = -1;
+        lastHurtAt = Integer.MIN_VALUE / 2;
+        quietReason = null;
+        quietTicks = 0;
+        trails = null;
+        lastWorld = mc.world;
+        ticksSinceJoin = JOIN_GRACE_TICKS;
+        emptyInventoryTicks = 0;
+        resetInvestigationWatch();
+        resetBacktrackWatch();
+    }
+
+    /** The regear is over: the follower carries on from where it was, flight and all. */
+    public void regearFinished() {
+        AutoRegear regear = regear();
+        if (regear != null) regear.currentlyRegearing = false;
+
+        intervalCounter = scanInterval.get() - 3;
+        shortageTicks = 0;
+        fighting = false;
+        quietReason = null;
+        quietTicks = 0;
+        landingFor = null;
+        elytraGoal = null;
+        resetStuckWatch();
+
+        if (mc.player == null) return;
+        Pathing.cancel();
+        releaseMovementKeys();
+    }
+
+    /** A regear that never got going does not count as the one try a shortage gets. */
+    public void allowRegearAgain() {
+        regearTried = false;
+    }
+
+    private void armCompanionModules() {
+        arm(BetterAutoLog.class, toggleBetterAutoLog);
+        arm(AutoTotem.class, toggleAutoTotem);
+        arm(AutoEat.class, toggleAutoEat);
+        arm(AutoGap.class, toggleAutoGap);
+        arm(AutoReconnect.class, toggleAutoReconnect);
+        arm(ChunkDataManager.class, toggleChunkDataManager);
+        arm(ChunkAnalysis.class, toggleChunkAnalysis);
+        arm(AutoTimer.class, toggleAutoTimer);
+        arm(AutoEXP.class, toggleAutoExp);
+    }
+
+    private void arm(Class<? extends Module> type, Setting<Boolean> wanted) {
+        if (!wanted.get()) return;
+        Module module = Modules.get().get(type);
+        if (module != null && !module.isActive()) module.toggle();
+    }
+
+    @Override
+    public WWidget getWidget(GuiTheme theme) {
+        WHorizontalList list = theme.horizontalList();
+
+        WButton centre = list.add(theme.button("Centre here")).widget();
+        centre.action = () -> {
+            //the settings screen is reachable from the title screen, where there is no player
+            if (mc.player == null) return;
+            areaX.set(mc.player.getBlockX());
+            areaZ.set(mc.player.getBlockZ());
+            spiralStep.set(0);
+            gridStep.set(0);
+        };
+
+        return list;
+    }
+
+    //--- why the follower is saying nothing --------------------------------------------------------------
+
+    private String quietReason;
+    private int quietTicks;
+    private static final int QUIET_TICKS = 20 * 20;
+    private static final int QUIET_REPEAT_TICKS = 60 * 20;
+
+    private void quiet(String reason) {
+        if (!reason.equals(quietReason)) {
+            quietReason = reason;
+            quietTicks = 0;
+            return;
+        }
+
+        quietTicks++;
+        if (quietTicks != QUIET_TICKS && !(quietTicks > QUIET_TICKS && quietTicks % QUIET_REPEAT_TICKS == 0)) return;
+
+        chat.important("[TrailFollower] nothing doing for " + (quietTicks / 20) + "s: " + reason);
+        HighwayScanAddon.LOG.info("TrailFollower: quiet for {}s: {}", quietTicks / 20, reason);
+    }
+
+    private void working() {
+        if (quietReason != null && quietTicks >= QUIET_TICKS) {
+            chat.important("[TrailFollower] going again after " + (quietTicks / 20) + "s (" + quietReason + ")");
+        }
+        quietReason = null;
+        quietTicks = 0;
+    }
+
+    //--- the tick ------------------------------------------------------------------------------------------------
+
+    private ClientWorld lastWorld = null;
+    private int ticksSinceJoin = 0;
+    private int emptyInventoryTicks = 0;
+
+    @EventHandler
+    private void onPostTick(TickEvent.Post event) {
+        if (!isActive() || mc.world == null || mc.player == null) return;
+
+        if (mc.world != lastWorld) {
+            lastWorld = mc.world;
+            ticksSinceJoin = 0;
+            elytraGoal = null;
+            resetStuckWatch();
+        }
+        ticksSinceJoin++;
+
+        if (armCompanionsNextTick) {
+            armCompanionsNextTick = false;
+            armCompanionModules();
+        }
+
+        if (HighwayScan.inEndLoginLimbo()) {
+            stopFlying();
+            quiet("sat in the login limbo at " + mc.player.getBlockX() + " " + mc.player.getBlockZ());
+            return;
+        }
+
+        if (ticksSinceJoin < JOIN_GRACE_TICKS) {
+            stopFlying();
+            quiet("just arrived in this world -- giving the inventory " + (JOIN_GRACE_TICKS / 20) + "s to come in");
+            return;
+        }
+
+        if (mc.player.getInventory().isEmpty()) {
+            if (++emptyInventoryTicks < EMPTY_INVENTORY_GRACE_TICKS) {
+                quiet("the inventory is empty -- waiting for it to come in");
+                return;
+            }
+        } else {
+            emptyInventoryTicks = 0;
+        }
+
+        AutoRegear regear = regear();
+        if (regear != null && regear.currentlyRegearing) {
+            quiet("waiting on AutoRegear, which says it is still regearing");
+            return;
+        }
+
+        if (lagPause.get() && TickRate.INSTANCE.getTimeSinceLastTick() >= 1f) {
+            quiet("paused on lag: " + Math.round(TickRate.INSTANCE.getTimeSinceLastTick()) + "s since the server last ticked");
+            return;
+        }
+
+        tickCounter++;
+        if (tickCounter < 10) return;
+
+        working();
+
+        if (!keepSupplied()) return;
+
+        checkToggleKillAura();
+
+        if (logOnStandingInPortal.get() && mc.world.getBlockState(mc.player.getBlockPos()).isOf(Blocks.NETHER_PORTAL)) {
+            if (++portalTicks >= portalLogoffDelay.get() * 20) {
+                disconnect("standing in a portal for " + portalLogoffDelay.get() + "s");
+                return;
+            }
+        } else {
+            portalTicks = 0;
+        }
+
+        //a landing for a regear or an elytra swap has the account until it stands
+        if (landingFor != null) {
+            tickLanding();
+            return;
+        }
+
+        //an unstuck walk has the account while it lasts
+        if (unstuckWalkTicks > 0) {
+            tickUnstuckWalk();
+            return;
+        }
+
+        intervalCounter++;
+        if (intervalCounter > scanInterval.get()) decide();
+
+        //a decision can log off
+        if (!isActive() || mc.player == null || mc.world == null) return;
+
+        fly();
+        watchStuck();
+    }
+
+    //--- deciding ------------------------------------------------------------------------------------------------
+
+    //whether the decision just made wants the account in the air; Passive leaves the flight alone
+    private boolean wantFlight = false;
+    private boolean leaveFlightAlone = false;
+
+    private void decide() {
+        intervalCounter = 0;
+        wantFlight = true;
+        leaveFlightAlone = false;
+
+        FollowMode mode = currentMode();
+
+        //the website's goal takes over from every mode
+        RemoteFoundation remote = RemoteFoundation.get();
+        ChunkPos website = ignoreWebsiteGoal.get() || remote == null ? null : remote.remoteGoalHere();
+        if (website != null) {
+            if (!website.equals(goal)) chat.important("[TrailFollower] flying to the website's goal " + website);
+            goal = website;
+            //whatever the trail had going is dropped: the website's goal is followed afresh after it
+            status = Status.Following;
+            returnGoal = null;
+            returnArea.clear();
+            investigateInitialGoalReached = false;
+            return;
+        }
+
+        switch (mode) {
+            case Stay -> {
+                goal = null;
+                wantFlight = false;
+            }
+            case Passive -> {
+                goal = null;
+                leaveFlightAlone = true;
+            }
+            case PlayerGoal -> decidePlayerGoal();
+            case Spiral, Grid -> decidePattern(mode);
+            case Line -> goal = nextLineChunkAhead();
+            default -> decideTrail(mode);
+        }
+
+        if (goal == null && status != Status.Lost) wantFlight = false;
+    }
+
+    private boolean playerGoalAnnounced = false;
+
+    private void decidePlayerGoal() {
+        ChunkPos target = new ChunkPos(playerGoalX.get() >> 4, playerGoalZ.get() >> 4);
+
+        if (reached(target, reachedChunks())) {
+            if (!playerGoalAnnounced) chat.important("[TrailFollower] at the player goal " + playerGoalX.get() + " " + playerGoalZ.get() + " -- staying here");
+            playerGoalAnnounced = true;
+            goal = null;
+            return;
+        }
+
+        playerGoalAnnounced = false;
+        goal = target;
+    }
+
+    private void decidePattern(FollowMode mode) {
+        ChunkPos target = patternGoal(mode);
+        int radius = mode == FollowMode.Spiral ? SPIRAL_REACHED_CHUNKS : GOAL_REACHED_CHUNKS_OVERWORLD;
+
+        if (reached(target, radius)) {
+            if (mode == FollowMode.Spiral) spiralStep.set(spiralStep.get() + 1);
+            else gridStep.set(gridStep.get() + 1);
+            target = patternGoal(mode);
+            chat.debug("[TrailFollower] " + mode + " turn reached -- on to " + target);
+        }
+
+        goal = target;
+    }
+
+    //--- the trail modes -------------------------------------------------------------------------------------
+
+    //goals set aside for this run: reached ones (the analysis clears a goal only once the ground
+    //around it has come in, which is nearer than a goal counts as reached), and ones the account
+    //could not get at. Kept in memory only; the goal data is not touched
+    private final Set<ChunkPos> setAside = new HashSet<>();
+    private final List<ChunkPos> lastGoals = new ArrayList<>();
+
+    //where the account last plainly followed the trail, and the way it was heading there: where an
+    //investigation comes back to
+    private ChunkPos trailSpot = null;
+    private float trailSpotYaw = 0;
+
+    private boolean pickedRandomDirection = false;
+    private float lostYaw = 0;
+
+    private void decideTrail(FollowMode mode) {
+        //a goal reached is set aside, whatever the status
+        if (goal != null && status != Status.Investigating && reached(goal, status == Status.Backtracking && goal.equals(returnGoal) ? RETURN_REACHED_CHUNKS : reachedChunks())) {
+            goalReached();
+        }
+
+        switch (status) {
+            case Following -> following(mode);
+            case Backtracking -> backtracking(mode);
+            case Investigating -> investigating(mode);
+            case Lost -> lost(mode);
+        }
+    }
+
+    private void goalReached() {
+        boolean returned = status == Status.Backtracking && goal.equals(returnGoal);
+        chat.debug("[TrailFollower] reached " + goal);
+        setAside.add(goal);
+        goal = null;
+
+        if (returned) {
+            chat.debug("[TrailFollower] back where the investigation turned aside");
+            mc.player.setYaw(returnYaw);
+            returnGoal = null;
+            returnArea.clear();
+        }
+
+        if (status == Status.Backtracking) {
+            status = Status.Following;
+            resetBacktrackWatch();
+        }
+    }
+
+    //the skips every pick shares: goals set aside, and the investigate radius while one is under way
+    private boolean skipped(ChunkPos chunk) {
+        return setAside.contains(chunk) || outsideInvestigateRadius(chunk);
+    }
+
+    private Predicate<ChunkPos> followSkip() {
+        return chunk -> skipped(chunk) || behindTravelDir(chunk);
+    }
+
+    /** The goal best in line with the heading within follow range, or for Area the one nearest the area's centre. */
+    private ChunkPos closeGoal(FollowMode mode) {
+        if (mode == FollowMode.Area) {
+            ChunkPos near = trails().nearestTo(TrailGoals.Source.Recent, areaX.get(), areaZ.get(), followRange(), this::skipped);
+            trails().goalsInRange = near == null ? 0 : 1;
+            return near;
+        }
+
+        double averageRadius = useCloseGoalAveraging.get() ? closeGoalAverageRadius.get() * 16.0 : 0;
+        return trails().closeGoal(headingYaw(), sourceOf(mode), 0, followRange(), followSkip(), averageRadius);
+    }
+
+    /** With nothing in follow range: the nearest goal within max-backtrack-range, or for Area the one nearest the centre. */
+    private ChunkPos continuationGoal(FollowMode mode) {
+        if (mode == FollowMode.Area) {
+            return trails().nearestTo(TrailGoals.Source.Recent, areaX.get(), areaZ.get(), maxBacktrackRange.get(), this::skipped);
+        }
+        return trails().nearestGoal(sourceOf(mode), maxBacktrackRange.get(), followSkip());
+    }
+
+    /** A goal passed behind the account, worth turning for. */
+    private ChunkPos passedGoal(FollowMode mode) {
+        if (!useInvestigate.get() || mode == FollowMode.Area) return null;
+        return trails().investigationGoal(mc.player.getChunkPos(), headingYaw(), sourceOf(mode), minInvestigateRange.get(),
+            investigateActivationRange.get(), investigateMinAngle.get(), false, false, this::skipped);
+    }
+
+    private void following(FollowMode mode) {
+        trailSpot = mc.player.getChunkPos();
+        trailSpotYaw = (float) headingYaw();
+        pickedRandomDirection = false;
+
+        chat.debug(".Following");
+
+        ChunkPos passed = passedGoal(mode);
+        if (passed != null) {
+            startInvestigation(passed);
+            return;
+        }
+
+        ChunkPos next = closeGoal(mode);
+        if (next != null) {
+            follow(next);
+            return;
+        }
+
+        //nothing new in range: the goal in hand is flown on to until it is reached
+        if (goal != null && !setAside.contains(goal)) return;
+
+        ChunkPos back = continuationGoal(mode);
+        if (back != null) {
+            chat.debug("[TrailFollower] nothing in follow range -- back to the nearest goal " + back);
+            goal = back;
+            status = Status.Backtracking;
+            resetBacktrackWatch();
+            return;
+        }
+
+        status = Status.Lost;
+        chat.important("[TrailFollower] lost: no goal within " + maxBacktrackRange.get() + " blocks");
+        lost(mode);
+    }
+
+    /** A goal followed: recorded for the travel direction, and set aside once it keeps coming back. */
+    private void follow(ChunkPos next) {
+        int same = 0;
+        for (ChunkPos earlier : lastGoals) if (earlier.equals(next)) same++;
+
+        lastGoals.add(next);
+        while (lastGoals.size() > LAST_GOALS) lastGoals.remove(0);
+
+        if (same >= SAME_GOAL_LIMIT && !next.equals(goal)) {
+            chat.debug("[TrailFollower] " + next + " keeps coming back without being reached -- set aside");
+            setAside.add(next);
+            lastGoals.clear();
+            return;
+        }
+
+        if (!next.equals(goal)) noteFollowedGoal(next);
+        goal = next;
+        status = Status.Following;
+    }
+
+    private void backtracking(FollowMode mode) {
+        chat.debug(".Backtracking");
+
+        if (goal == null) {
+            status = Status.Following;
+            intervalCounter = scanInterval.get();
+            return;
+        }
+
+        boolean returning = goal.equals(returnGoal);
+
+        //on the way to a goal further off, the trail can turn up again in range: it is followed
+        if (!returning) {
+            ChunkPos next = closeGoal(mode);
+            if (next != null && !next.equals(goal)) {
+                resetBacktrackWatch();
+                follow(next);
+                return;
+            }
+        }
+
+        if (backtrackStalled()) {
+            chat.important("[TrailFollower] the flight back to " + goal + " got no nearer in " + backtrackTimeoutSeconds.get() + "s -- following the trail instead");
+            setAside.add(goal);
+            goal = null;
+            if (returning) {
+                returnGoal = null;
+                returnArea.clear();
+            }
+            status = Status.Following;
+            resetBacktrackWatch();
+        }
+    }
+
+    private void lost(FollowMode mode) {
+        chat.debug(".Lost");
+
+        ChunkPos found = closeGoal(mode);
+        boolean enough = lostBehaviour.get() != LostBehaviour.PickRandom || trails().goalsInRange >= lostGoalsToFollow.get();
+        if (found == null) found = continuationGoal(mode);
+        if (!enough) found = null;
+
+        if (found != null) {
+            chat.important("[TrailFollower] something to follow again at " + found);
+            pickedRandomDirection = false;
+            status = Status.Following;
+            follow(found);
+            return;
+        }
+
+        switch (lostBehaviour.get()) {
+            case LogOff -> disconnect("lost: nothing to follow within " + maxBacktrackRange.get() + " blocks");
+            case Stay -> {
+                goal = null;
+                wantFlight = false;
+            }
+            case PickRandom -> travelLostDirection();
+        }
+    }
+
+    /** PickRandom: a heading picked once per lost run, and a goal far down it, inside the world. */
+    private void travelLostDirection() {
+        if (!pickedRandomDirection) {
+            pickedRandomDirection = true;
+            lostYaw = (float) (Math.random() * 360.0 - 180.0);
+            chat.important("[TrailFollower] lost: heading off at yaw " + Math.round(lostYaw) + " until " + lostGoalsToFollow.get() + " goals are within follow range");
+        }
+
+        double dx = -Math.sin(Math.toRadians(lostYaw));
+        double dz = Math.cos(Math.toRadians(lostYaw));
+
+        //the distance is shortened at the world's edge, not the point: a point clamped onto the edge
+        //can come out behind an account already near it
+        double distance = LOST_TRAVEL_DISTANCE;
+        if (dx != 0) distance = Math.min(distance, (Math.copySign(WORLD_EDGE, dx) - mc.player.getX()) / dx);
+        if (dz != 0) distance = Math.min(distance, (Math.copySign(WORLD_EDGE, dz) - mc.player.getZ()) / dz);
+
+        if (distance < 16) {
+            pickedRandomDirection = false;   //pointing out of the world: another heading next time
+            return;
+        }
+
+        goal = new ChunkPos(new BlockPos((int) (mc.player.getX() + dx * distance), 0, (int) (mc.player.getZ() + dz * distance)));
+    }
+
+    //--- investigating -----------------------------------------------------------------------------------------
+
+    private boolean investigateInitialGoalReached = false;
+
+    //the way the trail being investigated has been going: from where the last goal was picked to where
+    //the account is, starting as the way from the turning point to the trail
+    private double investigateYaw = 0;
+    private double investigateFromX = 0;
+    private double investigateFromZ = 0;
+
+    private void startInvestigation(ChunkPos passed) {
+        status = Status.Investigating;
+        returnGoal = trailSpot != null ? trailSpot : mc.player.getChunkPos();
+        returnYaw = trailSpot != null ? trailSpotYaw : (float) headingYaw();
+        goal = passed;
+        investigateInitialGoalReached = false;
+        investigateFromX = mc.player.getX();
+        investigateFromZ = mc.player.getZ();
+        investigateYaw = TrailGoals.yawTowards(passed.getCenterX() - investigateFromX, passed.getCenterZ() - investigateFromZ);
+        resetInvestigationWatch();
+        buildReturnArea(returnGoal);
+
+        chat.important("[TrailFollower] investigating " + passed + ", passed behind -- back to " + returnGoal + " afterwards");
+        HighwayScanAddon.LOG.info("TrailFollower: investigating {} from {}", passed, returnGoal);
+    }
+
+    /** The disc of chunks ahead of the turning point along the travel direction: ground the trail already covers. */
+    private void buildReturnArea(ChunkPos center) {
+        returnArea.clear();
+
+        int radius = (int) Math.round(investigateReturnAreaRadius.get());
+        int offsetX = (int) (travelDirX() * returnAreaOffsetDist.get());
+        int offsetZ = (int) (travelDirZ() * returnAreaOffsetDist.get());
+
+        for (int r1 = -radius; r1 <= radius; r1++) {
+            for (int r2 = -radius; r2 <= radius; r2++) {
+                if (Math.hypot(r1, r2) > investigateReturnAreaRadius.get()) continue;
+                returnArea.add(new ChunkPos(center.x + r1 + offsetX, center.z + r2 + offsetZ));
+            }
+        }
+    }
+
+    private boolean investigating() {
+        return status == Status.Investigating && returnGoal != null;
+    }
+
+    private boolean outsideInvestigateRadius(ChunkPos chunk) {
+        if (!investigating()) return false;
+        return Math.hypot(chunk.getCenterX() - returnGoal.getCenterX(), chunk.getCenterZ() - returnGoal.getCenterZ()) > maxInvestigateRange.get();
+    }
+
+    private boolean beyondInvestigateRadius() {
+        if (!investigating()) return false;
+        return Math.hypot(mc.player.getX() - returnGoal.getCenterX(), mc.player.getZ() - returnGoal.getCenterZ()) > maxInvestigateRange.get();
+    }
+
+    /** The next goal along the trail being investigated: the one in follow range most in line with the way it has been going. */
+    private ChunkPos nextInvestigationGoal(FollowMode mode) {
+        if (!followInvestigatedTrail.get()) return null;
+
+        double movedX = mc.player.getX() - investigateFromX;
+        double movedZ = mc.player.getZ() - investigateFromZ;
+        if (Math.hypot(movedX, movedZ) > 16) {
+            investigateYaw = TrailGoals.yawTowards(movedX, movedZ);
+            investigateFromX = mc.player.getX();
+            investigateFromZ = mc.player.getZ();
+        }
+
+        return trails().closeGoal(investigateYaw, sourceOf(mode), 0, followRange(), this::skipped);
+    }
+
+    private void investigating(FollowMode mode) {
+        chat.debug(".Investigating");
+
+        if (returnGoal == null) {
+            status = Status.Following;
+            return;
+        }
+
+        if (investigateIdle()) {
+            goBack("stood in " + mc.player.getChunkPos() + " for " + investigateTimeoutSeconds.get() + "s");
+            return;
+        }
+
+        if (beyondInvestigateRadius()) {
+            ChunkPos inside = nextInvestigationGoal(mode);
+            if (inside != null && !returnArea.contains(inside) && !outsideInvestigateRadius(inside)) {
+                chat.debug("[TrailFollower] at the edge of the investigate radius -- " + inside + " is still inside it");
+                goal = inside;
+                investigateInitialGoalReached = false;
+                return;
+            }
+
+            if (logOnInvestigateMax.get()) {
+                disconnect("max investigate range reached, the trail goes on");
+                return;
+            }
+
+            goBack("max-investigate-range reached");
+            return;
+        }
+
+        if (!investigateInitialGoalReached) {
+            if (goal != null && reached(goal, inNether() ? INVESTIGATE_REACHED_CHUNKS_NETHER : reachedChunks())) {
+                investigateInitialGoalReached = true;
+            } else if (investigateLegStalled()) {
+                goBack("got no nearer to " + goal + " in " + investigateTimeoutSeconds.get() + "s");
+                return;
+            } else {
+                return;
+            }
+        }
+
+        if (goal != null) setAside.add(goal);
+
+        ChunkPos next = nextInvestigationGoal(mode);
+
+        if (next == null) {
+            goBack("nothing more that way");
+            return;
+        }
+
+        if (returnArea.contains(next)) {
+            goBack("the trail leads back into the ground already covered");
+            return;
+        }
+
+        goal = next;
+        investigateInitialGoalReached = false;
+        chat.debug("[TrailFollower] investigate: on along the trail to " + next);
+    }
+
+    /**
+     * The investigation is over: back to where it turned aside. The goals behind that spot -- the
+     * ones a passed-goal pick from there could choose, within max-investigate-range -- are set aside
+     * for the run, so the trail just investigated is not turned for again the moment the account is
+     * back. In memory only; the goal data is not touched.
+     */
+    private void goBack(String why) {
+        int asideBefore = setAside.size();
+        for (ChunkPos chunk : trails().goals(sourceOf(currentMode())).keySet()) {
+            double dx = chunk.getCenterX() - returnGoal.getCenterX();
+            double dz = chunk.getCenterZ() - returnGoal.getCenterZ();
+            if (Math.hypot(dx, dz) > maxInvestigateRange.get()) continue;
+            if (Math.abs(TrailGoals.angleDiff(returnYaw, TrailGoals.yawTowards(dx, dz))) <= investigateMinAngle.get()) continue;
+            setAside.add(chunk);
+        }
+        int aside = setAside.size() - asideBefore;
+
+        chat.important("[TrailFollower] investigation over (" + why + ") -- back to " + returnGoal
+            + (aside > 0 ? ", " + aside + " goal" + (aside == 1 ? "" : "s") + " behind it set aside" : ""));
+        goal = returnGoal;
+        status = Status.Backtracking;
+        investigateInitialGoalReached = false;
+        resetBacktrackWatch();
+    }
+
+    //the leg being watched, the nearest it has got and how long it has been no nearer; and the chunk
+    //the account stood in when the investigation last got anywhere
+    private ChunkPos legGoal;
+    private double legBestDistance = Double.MAX_VALUE;
+    private int legNoProgressTicks = 0;
+    private ChunkPos idleChunk = null;
+    private int idleTicks = 0;
+    private static final double PROGRESS_STEP = 16;
+
+    private void resetInvestigationWatch() {
+        legGoal = null;
+        legBestDistance = Double.MAX_VALUE;
+        legNoProgressTicks = 0;
+        idleChunk = null;
+        idleTicks = 0;
+    }
+
+    private boolean investigateLegStalled() {
+        if (investigateTimeoutSeconds.get() <= 0 || goal == null) return false;
+
+        if (!goal.equals(legGoal)) {
+            legGoal = goal;
+            legBestDistance = Double.MAX_VALUE;
+            legNoProgressTicks = 0;
+        }
+
+        double distance = Math.hypot(goal.getCenterX() - mc.player.getX(), goal.getCenterZ() - mc.player.getZ());
+        if (distance < legBestDistance - PROGRESS_STEP) {
+            legBestDistance = distance;
+            legNoProgressTicks = 0;
+            return false;
+        }
+
+        legNoProgressTicks += scanInterval.get();
+        return legNoProgressTicks > investigateTimeoutSeconds.get() * 20;
+    }
+
+    private boolean investigateIdle() {
+        if (investigateTimeoutSeconds.get() <= 0) return false;
+
+        ChunkPos at = mc.player.getChunkPos();
+        if (!at.equals(idleChunk)) {
+            idleChunk = at;
+            idleTicks = 0;
+            return false;
+        }
+
+        idleTicks += scanInterval.get();
+        return idleTicks > investigateTimeoutSeconds.get() * 20;
+    }
+
+    //the backtrack's watch: the nearest the account has got to its goal, and how long since
+    private double backtrackBestDistance = Double.MAX_VALUE;
+    private int backtrackNoProgressTicks = 0;
+
+    private void resetBacktrackWatch() {
+        backtrackBestDistance = Double.MAX_VALUE;
+        backtrackNoProgressTicks = 0;
+    }
+
+    private boolean backtrackStalled() {
+        if (backtrackTimeoutSeconds.get() <= 0 || goal == null) return false;
+
+        double distance = Math.hypot(goal.getCenterX() - mc.player.getX(), goal.getCenterZ() - mc.player.getZ());
+        if (distance < backtrackBestDistance - PROGRESS_STEP) {
+            backtrackBestDistance = distance;
+            backtrackNoProgressTicks = 0;
+            return false;
+        }
+
+        backtrackNoProgressTicks += scanInterval.get();
+        return backtrackNoProgressTicks > backtrackTimeoutSeconds.get() * 20;
+    }
+
+    //--- the patterns and the line ---------------------------------------------------------------------------
+
+    /** Spiral: the corners of a square spiral round the centre; Grid: the turns of passes across a strip. */
+    private ChunkPos patternGoal(FollowMode mode) {
+        ChunkPos center = new ChunkPos(areaX.get() >> 4, areaZ.get() >> 4);
+
+        if (mode == FollowMode.Spiral) {
+            int step = spiralStep.get();
+            int radius = step / 4 + 1;
+            int width = spiralWidth.get();
+            return switch (step % 4) {
+                case 0 -> new ChunkPos(center.x + radius * width, center.z);
+                case 1 -> new ChunkPos(center.x, center.z + radius * width);
+                case 2 -> new ChunkPos(center.x - radius * width, center.z);
+                default -> new ChunkPos(center.x, center.z - radius * width);
+            };
+        }
+
+        int step = gridStep.get();
+        int upper = gridUpper.get();
+        int lower = gridLower.get();
+        int width = gridWidth.get();
+        int direction = gridDirection.get() == GridDirection.Positive ? 1 : -1;
+        int offset = gridDiagonal.get() ? Math.abs(upper - lower) : 0;
+        int along = width * ((step / 4) * 4 + step % 4);
+        boolean upperEdge = step % 4 < 2;
+
+        if (gridHorizontal.get()) {
+            return upperEdge
+                ? new ChunkPos(center.x + (offset + along) * direction, upper)
+                : new ChunkPos(center.x + along * direction, lower);
+        }
+
+        return upperEdge
+            ? new ChunkPos(upper, center.z + (offset + along) * direction)
+            : new ChunkPos(lower, center.z + along * direction);
+    }
+
+    /**
+     * The chunk line-predict chunks ahead of the account along the line, from where the account meets
+     * it; ahead is the travel direction's way along it. Without line-to the line is the eight rays
+     * out of line-from, and the ray is the one the account is on or nearest to.
+     */
+    private ChunkPos nextLineChunkAhead() {
+        int fromX = lineFromX.get() >> 4;
+        int fromZ = lineFromZ.get() >> 4;
+        ChunkPos here = mc.player.getChunkPos();
+
+        double alongX;
+        double alongZ;
+        if (lineTo.get()) {
+            alongX = (lineToX.get() >> 4) - fromX;
+            alongZ = (lineToZ.get() >> 4) - fromZ;
+        } else {
+            double offX = here.x - fromX;
+            double offZ = here.z - fromZ;
+            if (offX == 0 && offZ == 0) {
+                //on the line's start: the ray nearest the travel direction
+                offX = travelDirX();
+                offZ = travelDirZ();
+            }
+            double ray = Math.toRadians(Math.round(Math.toDegrees(Math.atan2(offZ, offX)) / 45.0) * 45.0);
+            alongX = Math.round(Math.cos(ray));
+            alongZ = Math.round(Math.sin(ray));
+        }
+
+        double length = Math.hypot(alongX, alongZ);
+        if (length == 0) return null;
+
+        double stepX = alongX / length;
+        double stepZ = alongZ / length;
+        if (stepX * travelDirX() + stepZ * travelDirZ() < 0) {
+            stepX = -stepX;
+            stepZ = -stepZ;
+        }
+
+        double at = (here.x - fromX) * stepX + (here.z - fromZ) * stepZ;
+        double perStep = 1 / Math.max(Math.abs(stepX), Math.abs(stepZ));
+        double along = at + perStep * linePredict.get();
+        return new ChunkPos((int) Math.round(fromX + stepX * along), (int) Math.round(fromZ + stepZ * along));
+    }
+
+    private boolean reached(ChunkPos target, int chunks) {
+        if (target == null) return false;
+        ChunkPos at = mc.player.getChunkPos();
+        return Math.abs(at.x - target.x) + Math.abs(at.z - target.z) < chunks;
+    }
+
+    //--- flying ------------------------------------------------------------------------------------------------
+
+    //what Baritone's elytra process was last sent to and when; the last jump and the last try to open the elytra
+    private ChunkPos elytraGoal = null;
+    private int elytraAskedAt = Integer.MIN_VALUE / 2;
+    private int lastJumpAt = Integer.MIN_VALUE / 2;
+    private int lastOpenAt = Integer.MIN_VALUE / 2;
+
+    /** Every tick: the flight kept going towards the goal, or stopped. */
+    private void fly() {
+        if (leaveFlightAlone) return;
+
+        if (!wantFlight || goal == null) {
+            stopFlying();
+            return;
+        }
+
+        if (inNether()) {
+            AddonElytraFly efly = efly();
+            if (efly != null && efly.isActive()) efly.toggle();
+
+            boolean idle = !Pathing.elytraActive() && tickCounter - elytraAskedAt > ELYTRA_RESTART_TICKS;
+            if (!goal.equals(elytraGoal) || idle) {
+                if (idle && goal.equals(elytraGoal)) chat.debug("[TrailFollower] Baritone's elytra flight stopped -- asking again for " + goal);
+                elytraGoal = goal;
+                elytraAskedAt = tickCounter;
+                Pathing.elytraTo(goal.getCenterX(), goal.getCenterZ());
+            }
+
+            takeOff();
+            return;
+        }
+
+        //the overworld and the end: Pitch40, steered at the goal
+        if (Pathing.elytraActive()) Pathing.cancel();
+        elytraGoal = null;
+
+        float yaw = (float) TrailGoals.yawTowards(goal.getCenterX() - mc.player.getX(), goal.getCenterZ() - mc.player.getZ());
+        mc.player.setYaw(yaw);
+
+        AddonElytraFly efly = efly();
+        if (efly != null) efly.flyPitch40();
+    }
+
+    private void stopFlying() {
+        AddonElytraFly efly = efly();
+        if (efly != null && efly.isActive()) efly.toggle();
+
+        if (Pathing.elytraActive()) Pathing.cancel();
+        elytraGoal = null;
+    }
+
+    /**
+     * The takeoff for Baritone's elytra, which only flies once the account glides: a jump off the
+     * ground where there is room overhead, and the elytra opened on the way down, level.
+     */
+    private void takeOff() {
+        if (mc.player.isGliding()) return;
+
+        if (mc.player.isOnGround()) {
+            if (!roomOverhead()) return;   //the stuck watch walks it somewhere with room
+            if (tickCounter - lastJumpAt >= JUMP_RETRY_TICKS) {
+                lastJumpAt = tickCounter;
+                mc.player.jump();
+            }
+            return;
+        }
+
+        if (tickCounter - lastJumpAt > OPEN_WINDOW_TICKS) return;
+        if (mc.player.getVelocity().y >= 0 || tickCounter - lastOpenAt < OPEN_RETRY_TICKS) return;
+        if (!wearingElytra()) return;
+
+        lastOpenAt = tickCounter;
+        mc.player.setPitch(0);
+        mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
+    }
+
+    private boolean roomOverhead() {
+        BlockPos head = mc.player.getBlockPos().up();
+        for (int i = 1; i <= TAKEOFF_HEADROOM; i++) {
+            BlockPos above = head.up(i);
+            if (!mc.world.getBlockState(above).getCollisionShape(mc.world, above).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    private boolean wearingElytra() {
+        return mc.player.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA);
+    }
+
+    //--- stuck ---------------------------------------------------------------------------------------------------
+
+    //where the account stood when the current stuck period began and how long it has run; the
+    //unstuck walk under way (ticks left), whether it has had its one extension, and how many walks
+    //in a row have not been followed by a flight that got anywhere
+    private Vec3d stuckCheckPos = null;
+    private int stuckCheckTicks = 0;
+    private int unstuckWalkTicks = 0;
+    private boolean unstuckWalkExtended = false;
+    private int stuckWalks = 0;
+
+    private void resetStuckWatch() {
+        stuckCheckPos = null;
+        stuckCheckTicks = 0;
+    }
+
+    /** Every tick while the account should be flying: stuck-distance in stuck-seconds, or an unstuck walk. */
+    private void watchStuck() {
+        if (leaveFlightAlone || !wantFlight || goal == null) {
+            resetStuckWatch();
+            return;
+        }
+
+        Vec3d here = mc.player.getEntityPos();
+        if (stuckCheckPos == null) {
+            stuckCheckPos = here;
+            stuckCheckTicks = 0;
+            return;
+        }
+
+        if (++stuckCheckTicks < stuckSeconds.get() * 20) return;
+
+        double moved = Math.hypot(here.x - stuckCheckPos.x, here.z - stuckCheckPos.z);
+        stuckCheckPos = here;
+        stuckCheckTicks = 0;
+
+        if (moved >= stuckDistance.get()) {
+            stuckWalks = 0;
+            return;
+        }
+
+        startUnstuckWalk(moved);
+    }
+
+    private void startUnstuckWalk(double moved) {
+        stuckWalks++;
+
+        if (stuckWalksToLogOff.get() > 0 && stuckWalks > stuckWalksToLogOff.get()) {
+            disconnect("stuck: " + stuckWalksToLogOff.get() + " unstuck walks in a row got the flight nowhere");
+            return;
+        }
+
+        chat.important("[TrailFollower] stuck: " + Math.round(moved) + " blocks in " + stuckSeconds.get() + "s -- walking towards " + goal
+            + " for " + unstuckWalkSeconds.get() + "s (" + stuckWalks + (stuckWalksToLogOff.get() > 0 ? " of " + stuckWalksToLogOff.get() : "") + ")");
+
+        stopFlying();
+        mc.player.stopGliding();
+        releaseMovementKeys();
+
+        unstuckWalkTicks = unstuckWalkSeconds.get() * 20;
+        unstuckWalkExtended = false;
+        Pathing.pathTo(new Pathing.XZ(goal.getCenterX(), goal.getCenterZ()));
+    }
+
+    private void tickUnstuckWalk() {
+        //the walk's goal goes away with the flight: whatever the decision says next is walked to
+        if (goal != null && !Pathing.busy()) Pathing.pathTo(new Pathing.XZ(goal.getCenterX(), goal.getCenterZ()));
+
+        if (--unstuckWalkTicks > 0) return;
+
+        //still under a ceiling: the walk is what gets the account out, so it goes on, once
+        if (!roomOverhead() && !unstuckWalkExtended) {
+            unstuckWalkExtended = true;
+            unstuckWalkTicks = unstuckWalkSeconds.get() * 20;
+            chat.debug("[TrailFollower] still under a ceiling -- walking on");
+            return;
+        }
+
+        Pathing.cancel();
+        resetStuckWatch();
+        elytraGoal = null;
+        intervalCounter = scanInterval.get();   //a decision on the next tick, and the flight after it
+        chat.debug("[TrailFollower] unstuck walk over -- taking off again");
+    }
+
+    //--- landing for a regear or an elytra swap ------------------------------------------------------------------
+
+    //what the landing is for, or null when there is none
+    private String landingFor = null;
+
+    /** The flights off, and a glide down at LANDING_PITCH until the account stands. */
+    private void tickLanding() {
+        stopFlying();
+
+        if (mc.player.isOnGround() || mc.player.isTouchingWater() || mc.player.isInLava()) {
+            chat.debug("[TrailFollower] landed for " + landingFor);
+            landingFor = null;
+            return;
+        }
+
+        if (mc.player.isGliding()) mc.player.setPitch(LANDING_PITCH);
+        quiet("gliding down to land for " + landingFor);
+    }
+
+    /** True when the account stands; else a landing starts, for what it says. */
+    private boolean onGroundFor(String what) {
+        if (mc.player.isOnGround() || !mc.player.isGliding()) return true;
+        if (landingFor == null) chat.important("[TrailFollower] landing for " + what);
+        landingFor = what;
+        return false;
+    }
+
+    //--- keeping the account supplied ------------------------------------------------------------------------
+
+    private int lastRocketAt = 0;
+    private int lastRocketCount = 99;
+    private int shortageTicks = 0;
+    private boolean regearTried = false;
+
+    /**
+     * Rockets brought into the hotbar, a worn elytra swapped once the account stands, and when the
+     * account is short of something -- AutoRegear's regear-items, food with its regear-food, or
+     * firework rockets -- one regear with refill-on-empty, after a landing; the logoff of
+     * log-off-when-unsupplied when nothing can be done. False when the tick is over.
+     */
+    private boolean keepSupplied() {
+        AutoRegear regear = regear();
+        if (regear != null && regear.currentlyRegearing) return true;
+
+        int rockets = noteRocketUse();
+        rocketsIntoHotbar();
+
+        if (regear != null && regear.swapElytra.get()) {
+            ItemStack worn = mc.player.getEquippedStack(EquipmentSlot.CHEST);
+            if (worn.getItem() != Items.ELYTRA || regear.wornOut(worn)) {
+                //swapped in the air the glide ends: a fall from the overworld's heights
+                if (onGroundFor("an elytra swap")) regear.swapInFreshElytra();
+                else return true;
+            }
+        }
+
+        //the end has no ground of the account's to regear on, and the queue's inventory is not its own
+        if (PlayerUtils.getDimension() == Dimension.End) return true;
+
+        List<String> shortOf = new ArrayList<>();
+        boolean rocketsListed = false;
+        if (regear != null) {
+            regear.noteHotbar();
+            regear.replenishHotbar();
+            for (AutoRegear.Need need : regear.missingNeeds()) {
+                shortOf.add(need.name());
+                if (need.item() == Items.FIREWORK_ROCKET) rocketsListed = true;
+            }
+        }
+        if (rockets == 0 && !rocketsListed) shortOf.add("firework rockets");
+
+        if (shortOf.isEmpty()) {
+            shortageTicks = 0;
+            regearTried = false;
+            return true;
+        }
+
+        if (++shortageTicks <= SHORTAGE_TICKS) return true;
+
+        String what = String.join(", ", shortOf);
+        boolean hasEnderChest = InvUtils.find(Items.ENDER_CHEST).found();
+        boolean canRegear = refillOnEmpty.get() && !regearTried && hasEnderChest && regear != null && !regear.isActive()
+            && tickCounter > lastRocketAt + REGEAR_DELAY_AFTER_ROCKET;
+
+        if (canRegear) {
+            //a regear starts on the ground: it stops the glide at once, wherever the account is
+            if (!onGroundFor("a regear (short of " + what + ")")) return true;
+
+            regearTried = true;
+            shortageTicks = 0;
+            chat.important("[TrailFollower] short of " + what + " -- regearing");
+            stopFlying();
+            Pathing.cancel();
+            regear.toggle();
+            return false;
+        }
+
+        if (logOffWhenUnsupplied.get() && (!refillOnEmpty.get() || regearTried || !hasEnderChest)) {
+            disconnect("short of " + what + (hasEnderChest ? "" : ", and no ender chest to regear from"));
+            return false;
+        }
+
+        return true;
+    }
+
+    /** The rockets carried, wherever they lie; when their number last changed, so a regear does not start right after one is used. */
+    private int noteRocketUse() {
+        int count = 0;
+        for (int i = 0; i < mc.player.getInventory().size(); i++) {
+            ItemStack stack = mc.player.getInventory().getStack(i);
+            if (stack.getItem() == Items.FIREWORK_ROCKET) count += stack.getCount();
+        }
+
+        if (count != lastRocketCount) {
+            lastRocketCount = count;
+            lastRocketAt = tickCounter;
+        }
+        return count;
+    }
+
+    /** Both flights take rockets from the hotbar only: with none there, a stack goes into an empty hotbar slot. */
+    private void rocketsIntoHotbar() {
+        if (InvUtils.findInHotbar(Items.FIREWORK_ROCKET).found()) return;
+
+        FindItemResult rockets = InvUtils.find(Items.FIREWORK_ROCKET);
+        if (!rockets.found() || rockets.isHotbar() || rockets.isOffhand()) return;
+
+        for (int slot = 0; slot < 9; slot++) {
+            if (mc.player.getInventory().getStack(slot).isEmpty()) {
+                InvUtils.move().from(rockets.slot()).toHotbar(slot);
+                chat.debug("[TrailFollower] rockets into hotbar slot " + (slot + 1));
+                return;
+            }
+        }
+    }
+
+    //--- kill aura ------------------------------------------------------------------------------------------------
+
+    private boolean fighting = false;
+    private int portalTicks = 0;
+    private float lastHealth = -1;
+    private int lastHurtAt = Integer.MIN_VALUE / 2;
+
+    private void checkToggleKillAura() {
+        if (!toggleKillAura.get()) return;
+
+        KillAura killAura = Modules.get().get(KillAura.class);
+        if (killAura == null) return;
+
+        float health = mc.player.getHealth();
+        boolean hit = mc.player.hurtTime > 0 || (lastHealth >= 0 && health < lastHealth);
+        lastHealth = health;
+        if (hit) lastHurtAt = tickCounter;
+
+        double speedKmh = Math.hypot(mc.player.getVelocity().x, mc.player.getVelocity().z) * 20 * 3.6;
+
+        if (hit && speedKmh < KILL_AURA_MAX_SPEED_KMH) {
+            if (!killAura.isActive()) {
+                killAura.toggle();
+                fighting = true;
+                chat.debug("[TrailFollower] kill aura on: hit at " + (int) speedKmh + " km/h, health " + (int) health);
+            }
+        } else if (fighting && killAura.isActive() && tickCounter - lastHurtAt > KILL_AURA_OFF_AFTER_TICKS) {
+            killAura.toggle();
+            fighting = false;
+            chat.debug("[TrailFollower] kill aura off: no hit for " + (KILL_AURA_OFF_AFTER_TICKS / 20) + "s");
+        }
+    }
+
+    //--- logging off ---------------------------------------------------------------------------------------------
+
+    public void disconnect(String why) {
+        if (mc.player == null) return;
+
+        chat.important("LOGOUT: " + why);
+        HighwayScanAddon.LOG.info("TrailFollower: logging off -- {}", why);
+
+        stopFlying();
+        Pathing.cancel();
+
+        RemoteFoundation.get().logOff("TrailFollower", why);
+
+        if (!stayOnWhenDisconnected.get() && isActive()) toggle();
+    }
+
+    private void releaseMovementKeys() {
+        setPressed(mc.options.forwardKey, false);
+        setPressed(mc.options.jumpKey, false);
+        setPressed(mc.options.sprintKey, false);
+    }
+
+    private static void setPressed(KeyBinding key, boolean pressed) {
+        key.setPressed(pressed);
+        Input.setKeyState(key, pressed);
+    }
+
+    @Override
+    public String getInfoString() {
+        if (mc.world == null) return "";
+        FollowMode mode = currentMode();
+        return followsTrail(mode) ? mode + " " + status : mode.toString();
+    }
+}

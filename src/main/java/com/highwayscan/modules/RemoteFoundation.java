@@ -711,6 +711,11 @@ public class RemoteFoundation extends Module {
         return goalX == null ? null : new ChunkPos(goalX >> 4, goalZ >> 4);
     }
 
+    /** The website's goal when it was set in the dimension the account is in now, else null. */
+    public ChunkPos remoteGoalHere() {
+        return goalX == null || PlayerUtils.getDimension() != goalDimension ? null : remoteGoal();
+    }
+
     /**
      * The flat settings object in the server's answer, {"status":..., "message":{<key>:{...}}} in
      * the old client's reading: the first object inside "message", else "message" itself. Null when
@@ -1025,6 +1030,9 @@ public class RemoteFoundation extends Module {
         HighwayScan hunt = Modules.get().get(HighwayScan.class);
         if (hunt != null && hunt.isActive()) return "Hunting";
 
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) return "Hunting";
+
         return "Online";
     }
 
@@ -1063,6 +1071,13 @@ public class RemoteFoundation extends Module {
         put(s, "speed", stateSpeed);
 
         HighwayScan hunt = Modules.get().get(HighwayScan.class);
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) {
+            putFollowerState(s, follower, online);
+            post("/postPlayerState", s, null, stateInFlight);
+            return;
+        }
+
         //the website's goal while there is one, else the trail goal the hunt is after
         ChunkPos goal = remoteGoal() != null ? remoteGoal() : hunt == null ? null : hunt.goal;
         ChunkPos returnGoal = hunt == null ? null : hunt.returnGoal;
@@ -1108,11 +1123,77 @@ public class RemoteFoundation extends Module {
     }
 
     /**
+     * The heartbeat's hunt fields while the trail follower runs: its modes, travel directions,
+     * ranges and status in the old client's terms -- the follower is the old hunt, less its highway
+     * scan.
+     */
+    private void putFollowerState(JsonObject s, TrailFollower follower, boolean online) {
+        boolean inNether = online && PlayerUtils.getDimension() == Dimension.Nether;
+        ChunkPos goal = remoteGoal() != null ? remoteGoal() : follower.goal;
+        ChunkPos returnGoal = follower.returnGoal;
+        double travelYaw = online ? follower.travelYaw() : follower.travelDirNether.get().yaw();
+
+        put(s, "owFollowMode", follower.overworldFollowMode.get().name());
+        put(s, "neFollowMode", follower.netherFollowMode.get().name());
+        put(s, "travelDirYawOw", follower.travelDirOverworld.get().yaw());
+        put(s, "travelDirYawNe", follower.travelDirNether.get().yaw());
+        put(s, "strictTravelDir", follower.strictTravelDir.get());
+        put(s, "increasePriority", false);
+        put(s, "useInvestigate", follower.useInvestigate.get());
+        put(s, "exploreAreas", false);
+        put(s, "followStatus", follower.status.name());
+        put(s, "walking", online && Pathing.busy());
+        put(s, "playerGoalX", goal == null ? "null" : String.valueOf(goal.x));
+        put(s, "playerGoalZ", goal == null ? "null" : String.valueOf(goal.z));
+        put(s, "useFilter", false);
+        put(s, "filterNorth", -30_000_000);
+        put(s, "filterEast", 30_000_000);
+        put(s, "filterSouth", 30_000_000);
+        put(s, "filterWest", -30_000_000);
+        put(s, "currentMode", online ? follower.currentMode().name() : follower.netherFollowMode.get().name());
+        put(s, "travelDirYaw", travelYaw);
+        put(s, "closeRange", inNether || !online ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get());
+        put(s, "promoteRange", 0);
+        put(s, "backtrackRange", follower.maxBacktrackRange.get());
+        put(s, "keepAheadAngle", follower.strictTravelDir.get() ? follower.keepAheadAngle.get() : 180);
+        put(s, "investigateOn", follower.useInvestigate.get() && online);
+        put(s, "investigateMinRange", follower.minInvestigateRange.get());
+        put(s, "investigateActivationRange", follower.investigateActivationRange.get());
+        put(s, "investigateMaxRange", follower.maxInvestigateRange.get());
+        put(s, "investigateMinAngle", follower.investigateMinAngle.get());
+        put(s, "homeDimension", online ? PlayerUtils.getDimension().name() : "Nether");
+        put(s, "lostSwitched", false);
+        put(s, "errandKind", "None");
+        put(s, "errandStep", "None");
+        put(s, "returnGoalX", returnGoal == null ? "null" : String.valueOf(returnGoal.x));
+        put(s, "returnGoalZ", returnGoal == null ? "null" : String.valueOf(returnGoal.z));
+    }
+
+    /**
      * The player's state as the old client sent it with every region's flat map (/post), read on the
      * client thread with a player in the world: name, position, view and what the hunt is doing.
      */
     public JsonObject mapState() {
         JsonObject s = body();
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) {
+            ChunkPos goal = remoteGoal() != null ? remoteGoal() : follower.goal;
+            put(s, "playerPosX", mc.player.getBlockX());
+            put(s, "playerPosZ", mc.player.getBlockZ());
+            put(s, "playerPosY", mc.player.getBlockY());
+            put(s, "owFollowMode", follower.overworldFollowMode.get().name());
+            put(s, "neFollowMode", follower.netherFollowMode.get().name());
+            put(s, "followStatus", follower.status.name());
+            put(s, "playerGoalX", goal == null ? "null" : String.valueOf(goal.x));
+            put(s, "playerGoalZ", goal == null ? "null" : String.valueOf(goal.z));
+            put(s, "yaw", MathHelper.wrapDegrees(mc.player.getYaw()));
+            put(s, "pitch", mc.player.getPitch());
+            put(s, "useInvestigate", follower.useInvestigate.get());
+            put(s, "exploreAreas", false);
+            put(s, "walking", Pathing.busy());
+            return s;
+        }
+
         HighwayScan hunt = Modules.get().get(HighwayScan.class);
         ChunkPos goal = remoteGoal() != null ? remoteGoal() : hunt == null ? null : hunt.goal;
 

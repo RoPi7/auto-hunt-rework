@@ -37,6 +37,16 @@ final class BaritoneBridge {
         baritone().getPathingBehavior().cancelEverything();
     }
 
+    static void elytraTo(int x, int z) {
+        IBaritone baritone = baritone();
+        baritone.getPathingBehavior().cancelEverything();
+        baritone.getElytraProcess().pathTo(new GoalXZ(x, z));
+    }
+
+    static boolean elytraActive() {
+        return baritone().getElytraProcess().isActive();
+    }
+
     static boolean busy() {
         IBaritone baritone = baritone();
         return baritone.getCustomGoalProcess().isActive() || baritone.getPathingBehavior().isPathing();

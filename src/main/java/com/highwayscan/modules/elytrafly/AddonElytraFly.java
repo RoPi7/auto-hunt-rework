@@ -44,6 +44,17 @@ public class AddonElytraFly extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgDynamicPitch = settings.createGroup("Dynamic pitch");
     private final SettingGroup sgStuck = settings.createGroup("Highway stuck detector");
+    private final SettingGroup sgPitch40 = settings.createGroup("Pitch40");
+
+    /** Bounce rides a nether highway; Pitch40 is the overworld's sawtooth glide with rockets. */
+    public enum FlightMode { Bounce, Pitch40 }
+
+    public final Setting<FlightMode> mode = sgGeneral.add(new EnumSetting.Builder<FlightMode>()
+        .name("mode")
+        .description("Bounce: the nether highway ride along travel-dir. Pitch40: the overworld's glide between two heights with rockets, steered by whoever flies the account. highway-scan picks Bounce, trail-follower picks Pitch40 in the overworld.")
+        .defaultValue(FlightMode.Bounce)
+        .build()
+    );
 
     // General (Bounce)
 
@@ -229,6 +240,83 @@ public class AddonElytraFly extends Module {
         .build()
     );
 
+    // Pitch40
+
+    public final Setting<Double> pitch40lowerBounds = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch40-lower-bounds")
+        .description("The bottom of the sawtooth: below it the glide climbs.")
+        .defaultValue(257.0)
+        .min(-128)
+        .sliderMax(360)
+        .build()
+    );
+
+    public final Setting<Double> pitch40upperBounds = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch40-upper-bounds")
+        .description("The top of the sawtooth: above it the glide dives.")
+        .defaultValue(257.412)
+        .min(-128)
+        .sliderMax(360)
+        .build()
+    );
+
+    public final Setting<Double> pitch40rotationSpeed = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch40-rotate-speed")
+        .description("How fast the pitch moves towards its target, in degrees per tick.")
+        .defaultValue(4.1)
+        .min(1)
+        .sliderMax(6)
+        .build()
+    );
+
+    public final Setting<Double> pitchUp = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch-up")
+        .description("The pitch climbed at, from the lower bound up.")
+        .defaultValue(-60)
+        .sliderRange(-90, 90)
+        .build()
+    );
+
+    public final Setting<Double> pitchDown = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch-down")
+        .description("The pitch dived at, from the upper bound down, while above soar-below.")
+        .defaultValue(60)
+        .sliderRange(-90, 90)
+        .build()
+    );
+
+    public final Setting<Double> pitchSoar = sgPitch40.add(new DoubleSetting.Builder()
+        .name("pitch-soar")
+        .description("The pitch glided at on the way down once below soar-below.")
+        .defaultValue(16)
+        .sliderRange(-90, 90)
+        .build()
+    );
+
+    public final Setting<Double> rocketAt = sgPitch40.add(new DoubleSetting.Builder()
+        .name("rocket-at")
+        .description("One rocket per climb once above this height.")
+        .defaultValue(0.0)
+        .sliderRange(0, 999)
+        .build()
+    );
+
+    public final Setting<Double> soarBelow = sgPitch40.add(new DoubleSetting.Builder()
+        .name("soar-below")
+        .description("Below this height the dive flattens to pitch-soar.")
+        .defaultValue(290)
+        .sliderRange(0, 999)
+        .build()
+    );
+
+    public final Setting<Double> emergencyRocket = sgPitch40.add(new DoubleSetting.Builder()
+        .name("emergency-rocket")
+        .description("Below this height a rocket goes off every 45 ticks: what lifts a start from the ground up to the sawtooth. Rockets are taken from the hotbar or the offhand only.")
+        .defaultValue(250.096)
+        .sliderRange(0, 999)
+        .build()
+    );
+
     private final ChatLog chat = ChatLog.both(this);
 
     ChatLog chat() {
@@ -238,6 +326,11 @@ public class AddonElytraFly extends Module {
     // state
 
     private final BounceMode bounce = new BounceMode(this);
+    private final Pitch40Mode pitch40 = new Pitch40Mode(this);
+
+    private boolean inPitch40() {
+        return mode.get() == FlightMode.Pitch40;
+    }
 
     //the highway stuck detector
     private int stuckTimer = 0;
@@ -271,7 +364,7 @@ public class AddonElytraFly extends Module {
     }
 
     public AddonElytraFly() {
-        super(HighwayScanAddon.CATEGORY, "addon-elytra-fly", "ElytraFly in Bounce mode, with the highway stuck detector.");
+        super(HighwayScanAddon.CATEGORY, "addon-elytra-fly", "ElytraFly in Bounce mode, with the highway stuck detector, or in Pitch40 for the overworld.");
     }
 
     public static AddonElytraFly get() {
@@ -300,7 +393,8 @@ public class AddonElytraFly extends Module {
         chat.debug("[ElytraFly] travel direction " + travelDir.get());
 
         clearStuck();
-        bounce.onActivate();
+        if (inPitch40()) pitch40.onActivate();
+        else bounce.onActivate();
     }
 
     /**
@@ -308,14 +402,30 @@ public class AddonElytraFly extends Module {
      * heading as its travel direction; already on, it just takes the heading.
      */
     public void flyAlong(Heading heading) {
-        if (isActive()) {
+        if (isActive() && !inPitch40()) {
             travelDir.set(heading);
             return;
         }
 
+        if (isActive()) toggle();
+        mode.set(FlightMode.Bounce);
+
         inheritedTravelDir = heading;
         toggle();
         inheritedTravelDir = null;
+    }
+
+    /**
+     * The trail follower's way of starting the overworld flight: the module in Pitch40, on. The yaw
+     * stays the caller's to steer. Already flying Pitch40, nothing changes; in Bounce, the module
+     * goes off and on again in Pitch40.
+     */
+    public void flyPitch40() {
+        if (isActive() && inPitch40()) return;
+
+        if (isActive()) toggle();
+        mode.set(FlightMode.Pitch40);
+        toggle();
     }
 
     @Override
@@ -328,6 +438,7 @@ public class AddonElytraFly extends Module {
         }
         clearStuck();
         bounce.onDeactivate();
+        pitch40.onDeactivate();
     }
 
     //--- the highway stuck detector ----------------------------------------------------------------------
@@ -519,6 +630,12 @@ public class AddonElytraFly extends Module {
         //switch-off just released straight back down -- for good, as nothing would lift them again
         if (!isActive() || mc.player == null || mc.world == null) return;
 
+        //Pitch40 has no recoveries and no highway stuck detector: whoever steers it watches the progress
+        if (inPitch40()) {
+            pitch40.onTick();
+            return;
+        }
+
         if (recovering()) {
             tickRecovery();
             return;
@@ -542,18 +659,18 @@ public class AddonElytraFly extends Module {
 
     @EventHandler
     private void onPreTick(TickEvent.Pre event) {
-        if (!isActive() || mc.player == null || recovering()) return;
+        if (!isActive() || mc.player == null || recovering() || inPitch40()) return;
         bounce.onPreTick();
     }
 
     @EventHandler
     private void onPacketSend(PacketEvent.Send event) {
-        if (isActive()) bounce.onPacketSend(event);
+        if (isActive() && !inPitch40()) bounce.onPacketSend(event);
     }
 
     @EventHandler
     private void onPacketReceive(PacketEvent.Receive event) {
-        if (isActive()) bounce.onPacketReceive(event);
+        if (isActive() && !inPitch40()) bounce.onPacketReceive(event);
     }
 
     /**
@@ -562,12 +679,13 @@ public class AddonElytraFly extends Module {
      * the account as still gliding.
      */
     public boolean recastOnLand() {
-        if (!isActive() || recovering() || mc.player == null || !recast.get()) return false;
+        if (!isActive() || inPitch40() || recovering() || mc.player == null || !recast.get()) return false;
         return bounce.recastElytra(mc.player);
     }
 
     @Override
     public String getInfoString() {
+        if (inPitch40()) return "Pitch40";
         return recovering() ? recovery.name().toLowerCase().replace('_', ' ') : "Bounce";
     }
 }

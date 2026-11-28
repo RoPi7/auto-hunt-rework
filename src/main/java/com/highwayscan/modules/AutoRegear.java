@@ -654,6 +654,8 @@ public class AutoRegear extends Module {
         currentlyRegearing = false;
         HighwayScan hunt = Modules.get().get(HighwayScan.class);
         if (hunt != null && hunt.isActive()) hunt.regearFinished();
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) follower.regearFinished();
         this.toggle();
     }
 
@@ -1840,6 +1842,9 @@ public class AutoRegear extends Module {
             if (hunt.isActive()) hunt.regearFinished();
         }
 
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) follower.regearFinished();
+
         if (eflyWasActive) {
             AddonElytraFly efly = Modules.get().get(AddonElytraFly.class);
             if (efly != null && !efly.isActive()) efly.toggle();
@@ -1986,12 +1991,15 @@ public class AutoRegear extends Module {
 
         if (!currentlyRegearing) return;
 
-        //a regear only makes sense on the nether's ground: Meteor replays onActivate at every world
-        //join, and the queue's waiting room in the end is no place to put a chest down
-        if (currentStep == 0 && (HighwayScan.inEndLoginLimbo() || PlayerUtils.getDimension() != Dimension.Nether)) {
-            chat.important("Regear: not on the nether's ground -- not regearing here");
+        //a regear only makes sense on the nether's or the overworld's ground (the trail follower
+        //regears in both): Meteor replays onActivate at every world join, and the queue's waiting
+        //room in the end is no place to put a chest down
+        if (currentStep == 0 && (HighwayScan.inEndLoginLimbo() || PlayerUtils.getDimension() == Dimension.End)) {
+            chat.important("Regear: in the end -- not regearing here");
             HighwayScan hunt = Modules.get().get(HighwayScan.class);
             if (hunt != null) hunt.allowRegearAgain();
+            TrailFollower follower = TrailFollower.get();
+            if (follower != null) follower.allowRegearAgain();
             giveUp();
             return;
         }

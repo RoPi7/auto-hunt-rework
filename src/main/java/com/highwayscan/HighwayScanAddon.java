@@ -5,9 +5,11 @@ import com.highwayscan.modules.AnchorAlert;
 import com.highwayscan.modules.AutoRegear;
 import com.highwayscan.modules.HighwayScan;
 import com.highwayscan.modules.AutoTimer;
+import com.highwayscan.modules.BetterAutoLog;
 import com.highwayscan.modules.ChunkAnalysis;
 import com.highwayscan.modules.ChunkDataManager;
 import com.highwayscan.modules.RemoteFoundation;
+import com.highwayscan.modules.TrailFollower;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
 import com.mojang.logging.LogUtils;
@@ -35,16 +37,18 @@ public class HighwayScanAddon extends MeteorAddon {
     @Override
     public void onInitialize() {
         LOG.info("Initializing Highway Scan");
-        LOG.info("Highway Scan: Baritone is {} -- highway-scan, auto-regear and addon-elytra-fly need it", Pathing.describe());
+        LOG.info("Highway Scan: Baritone is {} -- highway-scan, trail-follower, auto-regear and addon-elytra-fly need it", Pathing.describe());
 
         //the data and the analysis first: the modules after them look them up in their constructors
         Modules.get().add(new ChunkDataManager());
         Modules.get().add(new ChunkAnalysis());
         Modules.get().add(new HighwayScan());
+        Modules.get().add(new TrailFollower());
         Modules.get().add(new AddonElytraFly());
         Modules.get().add(new AutoRegear());
         Modules.get().add(new AutoTimer());
         Modules.get().add(new AnchorAlert());
+        Modules.get().add(new BetterAutoLog());
         Modules.get().add(new RemoteFoundation());
 
         Hud.get().register(ChunkRadar.INFO);

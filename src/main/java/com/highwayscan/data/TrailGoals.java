@@ -180,6 +180,85 @@ public final class TrailGoals {
         return best;
     }
 
+    /**
+     * The close goal with averaging: of the goals within averageRadius blocks of the one best in
+     * line with the heading -- all of them between minRange and maxRange and not skipped -- the one
+     * nearest their average position, so a single stray goal off to the side does not swing the
+     * account round. averageRadius 0 is the plain close goal. Counts goalsInRange like closeGoal.
+     */
+    public ChunkPos closeGoal(double yaw, Source source, double minRange, double maxRange, Predicate<ChunkPos> skip, double averageRadius) {
+        ChunkPos best = closeGoal(yaw, source, minRange, maxRange, skip);
+        if (best == null || averageRadius <= 0 || mc.player == null) return best;
+
+        double playerX = mc.player.getX();
+        double playerZ = mc.player.getZ();
+
+        java.util.List<ChunkPos> nearby = new java.util.ArrayList<>();
+        double sumX = 0;
+        double sumZ = 0;
+
+        for (ChunkPos goal : goals(source).keySet()) {
+            if (skip.test(goal)) continue;
+            double dist = Math.hypot(goal.getCenterX() - playerX, goal.getCenterZ() - playerZ);
+            if (dist <= minRange || dist >= maxRange) continue;
+            if (Math.hypot(goal.getCenterX() - best.getCenterX(), goal.getCenterZ() - best.getCenterZ()) >= averageRadius) continue;
+
+            nearby.add(goal);
+            sumX += goal.getCenterX();
+            sumZ += goal.getCenterZ();
+        }
+
+        if (nearby.isEmpty()) return best;
+
+        double avgX = sumX / nearby.size();
+        double avgZ = sumZ / nearby.size();
+
+        ChunkPos chosen = best;
+        double bestDist = Double.MAX_VALUE;
+        for (ChunkPos goal : nearby) {
+            double dist = Math.hypot(goal.getCenterX() - avgX, goal.getCenterZ() - avgZ);
+            if (dist < bestDist) {
+                bestDist = dist;
+                chosen = goal;
+            }
+        }
+
+        return chosen;
+    }
+
+    /** The goal of a source nearest the account within maxRange blocks, not skipped; null when there is none. */
+    public ChunkPos nearestGoal(Source source, double maxRange, Predicate<ChunkPos> skip) {
+        if (mc.player == null) return null;
+        return nearestTo(source, mc.player.getX(), mc.player.getZ(), maxRange, skip);
+    }
+
+    /**
+     * The goal of a source nearest a point, of those within maxRange blocks of the account and not
+     * skipped; null when there is none.
+     */
+    public ChunkPos nearestTo(Source source, double x, double z, double maxRange, Predicate<ChunkPos> skip) {
+        if (mc.player == null) return null;
+
+        double playerX = mc.player.getX();
+        double playerZ = mc.player.getZ();
+
+        ChunkPos best = null;
+        double bestDist = Double.MAX_VALUE;
+
+        for (ChunkPos goal : goals(source).keySet()) {
+            if (skip.test(goal)) continue;
+            if (Math.hypot(goal.getCenterX() - playerX, goal.getCenterZ() - playerZ) >= maxRange) continue;
+
+            double dist = Math.hypot(goal.getCenterX() - x, goal.getCenterZ() - z);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = goal;
+            }
+        }
+
+        return best;
+    }
+
     /** The source a goal in hand came from, by which stored map still holds it; null when none does. */
     public Source sourceOf(ChunkPos goal) {
         if (goal == null) return null;
