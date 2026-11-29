@@ -1140,7 +1140,7 @@ public class RemoteFoundation extends Module {
         put(s, "strictTravelDir", follower.strictTravelDir.get());
         put(s, "increasePriority", false);
         put(s, "useInvestigate", follower.useInvestigate.get());
-        put(s, "exploreAreas", false);
+        put(s, "exploreAreas", follower.exploreAreas.get());
         put(s, "followStatus", follower.status.name());
         put(s, "walking", online && Pathing.busy());
         put(s, "playerGoalX", goal == null ? "null" : String.valueOf(goal.x));
@@ -1189,7 +1189,7 @@ public class RemoteFoundation extends Module {
             put(s, "yaw", MathHelper.wrapDegrees(mc.player.getYaw()));
             put(s, "pitch", mc.player.getPitch());
             put(s, "useInvestigate", follower.useInvestigate.get());
-            put(s, "exploreAreas", false);
+            put(s, "exploreAreas", follower.exploreAreas.get());
             put(s, "walking", Pathing.busy());
             return s;
         }

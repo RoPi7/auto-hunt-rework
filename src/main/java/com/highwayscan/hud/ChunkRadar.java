@@ -650,6 +650,20 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<Boolean> renderCheckoutGoals = sgAnalysis.add(new BoolSetting.Builder()
+        .name("renderCheckoutGoals")
+        .description("Marks the spots worth checking out that trail-follower's explore-areas goes to: the middles of loaded areas and spawnless trail centres not yet seen.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderCheckoutRoute = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-checkout-route")
+        .description("Draws the walk trail-follower has planned over an area to check out: a square on every spot of it (dimmer once seen) and a line through the ones still to reach, in the order they are flown, from the account onwards.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> renderFlowSimulationRadius = sgAnalysis.add(new BoolSetting.Builder()
         .name("renderFlowSimulationRadius")
         .description("Shades the square of area-analysis's flow simulation radius (6 chunks) around the account.")
@@ -861,6 +875,27 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<SettingColor> checkoutGoalColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("checkoutGoalColor")
+        .description("Color of the spots worth checking out.")
+        .defaultValue(new SettingColor(110, 208, 207, 171))
+        .build()
+    );
+
+    private final Setting<SettingColor> checkoutRouteColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("checkout-route-color")
+        .description("Color of the spots the planned walk still has to reach, and of the line through them.")
+        .defaultValue(new SettingColor(0, 225, 255, 190))
+        .build()
+    );
+
+    private final Setting<SettingColor> checkoutRouteDoneColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("checkout-route-color-done")
+        .description("Color of the spots of the planned walk that have been seen.")
+        .defaultValue(new SettingColor(0, 90, 102, 120))
+        .build()
+    );
+
     private final Setting<SettingColor> flowAreaColor = sgAnalysisColors.add(new ColorSetting.Builder()
         .name("flow-area-color")
         .description("Color of the flow simulation radius.")
@@ -976,7 +1011,29 @@ public class ChunkRadar extends HudElement {
             }
         }
 
+        //trail-follower's planned walk over an area: its spots as squares here, the line further down
+        TrailFollower follower = TrailFollower.get();
+        boolean drawRoute = renderCheckoutRoute.get() && follower != null && follower.isActive() && !follower.route.isEmpty();
+        if (drawRoute) {
+            Color pending = checkoutRouteColor.get();
+            Color done = checkoutRouteDoneColor.get();
+            for (ChunkPos step : follower.route.plan) pass.quad(step, follower.route.steps.getOrDefault(step, 0) > 0 ? pending : done);
+        }
+
         for (PendingQuad q : quads.values()) renderer.quad(q.x, q.y, q.w, q.h, q.color);
+
+        //the line through the spots still to reach, from the account, in the order flown
+        if (drawRoute) {
+            Color col = checkoutRouteColor.get();
+            double fromX = playerX;
+            double fromZ = playerZ;
+            for (ChunkPos step : follower.route.plan) {
+                if (follower.route.steps.getOrDefault(step, 0) <= 0) continue;
+                lineBetweenWorldPoints(renderer, fromX, fromZ, step.getCenterX(), step.getCenterZ(), x, y, half, scale, playerX, playerZ, col);
+                fromX = step.getCenterX();
+                fromZ = step.getCenterZ();
+            }
+        }
 
         //lines on top of the chunks
         if (renderHighways.get()) {
@@ -1003,7 +1060,6 @@ public class ChunkRadar extends HudElement {
             if (hunt != null && hunt.isActive()) {
                 drawInvestigateRange(renderer, hunt, x, y, half, scale, playerX, playerZ);
             } else {
-                TrailFollower follower = TrailFollower.get();
                 if (follower != null) drawFollowerRanges(renderer, follower, x, y, half, scale, playerX, playerZ);
             }
         }
@@ -1460,6 +1516,7 @@ public class ChunkRadar extends HudElement {
             if (renderMarks.get(mark).get()) emitFlat(p, region, mark.of(region), v -> v > 0, true, markColors.get(mark).get());
         }
 
+        if (renderCheckoutGoals.get()) emitFlat(p, region, region.checkoutCandidates, v -> v == 1, true, checkoutGoalColor.get());
         if (renderPortals.get()) emitFlat(p, region, region.portals, v -> v > 0, true, portalColor.get());
         if (renderPhaseTrails.get()) emitFlat(p, region, region.goalsPhase, v -> v > 0, true, phaseTrailColor.get());
     }

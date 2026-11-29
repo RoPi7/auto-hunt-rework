@@ -1,6 +1,7 @@
 package com.highwayscan.modules;
 
 import com.highwayscan.HighwayScanAddon;
+import com.highwayscan.data.CheckoutRoute;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
@@ -45,8 +46,10 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -74,6 +77,7 @@ public class TrailFollower extends Module {
     public final SettingGroup sgGeneral = settings.getDefaultGroup();
     public final SettingGroup sgFollowing = settings.createGroup("Following");
     public final SettingGroup sgInvestigate = settings.createGroup("Investigate");
+    public final SettingGroup sgExploreAreas = settings.createGroup("Explore areas");
     public final SettingGroup sgArea = settings.createGroup("Player goal, area, spiral, grid");
     public final SettingGroup sgLine = settings.createGroup("Line");
     public final SettingGroup sgStuck = settings.createGroup("Stuck handling");
@@ -130,7 +134,7 @@ public class TrailFollower extends Module {
 
     public enum LostBehaviour { LogOff, Stay, PickRandom }
 
-    public enum Status { Following, Backtracking, Investigating, Lost }
+    public enum Status { Following, Backtracking, Investigating, ExploreArea, Lost }
 
     public enum GridDirection { Positive, Negative }
 
@@ -151,6 +155,13 @@ public class TrailFollower extends Module {
     public final Setting<Boolean> useInvestigate = sgGeneral.add(new BoolSetting.Builder()
         .name("use-investigate")
         .description("Investigate trail goals passed behind the account: fly to them, follow that trail and come back to where the account turned aside.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> exploreAreas = sgGeneral.add(new BoolSetting.Builder()
+        .name("explore-areas")
+        .description("In the nether, following the recent trail, go and look at the spots worth checking out that area-analysis marks -- the middles of loaded areas, spawnless trail centres -- one area at a time, before following the trail on; and explore every new 1.12 area area-analysis finds. Needs area-analysis on. See the Explore areas group.")
         .defaultValue(true)
         .build()
     );
@@ -370,6 +381,35 @@ public class TrailFollower extends Module {
     );
 
     // Player goal, area, spiral, grid
+
+    // Explore areas
+
+    public final Setting<Integer> checkoutDistance = sgExploreAreas.add(new IntSetting.Builder()
+        .name("checkoutDistance")
+        .description("How far around the account, in chunks, the spot an area's plan starts from is looked for: the one furthest off the travel direction. With none that near, the nearest spot within follow range.")
+        .defaultValue(10)
+        .sliderRange(0, 20)
+        .visible(exploreAreas::get)
+        .build()
+    );
+
+    public final Setting<Boolean> ignoreAreasOn1d12 = sgExploreAreas.add(new BoolSetting.Builder()
+        .name("ignore-on-1d12")
+        .description("Collect no spots to check out on 1.12 ground, and pass over the ones already collected there: ground that predates 1.19 has had every version since to gather whatever reads as an area worth exploring. Ancient ground counts as 1.12 here; ground with no age recorded does not.")
+        .defaultValue(true)
+        .visible(exploreAreas::get)
+        .build()
+    );
+
+    public final Setting<Integer> checkoutClusterGap = sgExploreAreas.add(new IntSetting.Builder()
+        .name("checkout-cluster-gap")
+        .description("How far apart two spots may be, in chunks, and still count as one area. The follower plans a walk over one area at a time -- every spot of it, in the order they are flown -- and only then goes back to the trail. The plan is drawn on the chunk radar. 0 plans one spot at a time.")
+        .defaultValue(6)
+        .min(0)
+        .sliderMax(20)
+        .visible(exploreAreas::get)
+        .build()
+    );
 
     public final Setting<Integer> playerGoalX = sgArea.add(new IntSetting.Builder()
         .name("player-goal-x")
@@ -875,6 +915,8 @@ public class TrailFollower extends Module {
         investigateInitialGoalReached = false;
         setAside.clear();
         lastGoals.clear();
+        route.clear();
+        checkoutTries.clear();
         travelBearings.clear();
         lastBearingGoal = null;
         pickedRandomDirection = false;
@@ -1186,8 +1228,21 @@ public class TrailFollower extends Module {
     private float lostYaw = 0;
 
     private void decideTrail(FollowMode mode) {
-        //a goal reached is set aside, whatever the status
-        if (goal != null && status != Status.Investigating && reached(goal, status == Status.Backtracking && goal.equals(returnGoal) ? RETURN_REACHED_CHUNKS : reachedChunks())) {
+        //a new 1.12 area is flown to and explored first -- not over an investigation, which has a way
+        //back of its own to keep; the news waits for it to end
+        if (status != Status.ExploreArea && status != Status.Investigating && exploreApplies(mode)) {
+            AreaAnalysis area = AreaAnalysis.get();
+            ChunkPos found = area == null ? null : area.takeLatestAreaGoal1d12();
+            if (found != null) {
+                chat.important("[TrailFollower] new 1.12 area at " + found + " -- exploring it");
+                route.clear();
+                setExploreGoal(found);
+            }
+        }
+
+        //a goal reached is set aside, whatever the status; an area's spots count by their own radius
+        if (goal != null && status != Status.Investigating && status != Status.ExploreArea
+            && reached(goal, status == Status.Backtracking && goal.equals(returnGoal) ? RETURN_REACHED_CHUNKS : reachedChunks())) {
             goalReached();
         }
 
@@ -1195,8 +1250,202 @@ public class TrailFollower extends Module {
             case Following -> following(mode);
             case Backtracking -> backtracking(mode);
             case Investigating -> investigating(mode);
+            case ExploreArea -> exploring(mode);
             case Lost -> lost(mode);
         }
+    }
+
+    //--- explore-areas ---------------------------------------------------------------------------------------
+
+    //the walk planned over the area being checked out -- the radar draws it
+    public final CheckoutRoute route = new CheckoutRoute();
+    //how often the flight has set off for each spot: a spot set off for four times is given up
+    private final Map<ChunkPos, Integer> checkoutTries = new HashMap<>();
+    private static final int CHECKOUT_MAX_TRIES = 3;
+
+    /** Whether explore-areas applies: on, in the nether, following the recent trail. */
+    private boolean exploreApplies(FollowMode mode) {
+        return exploreAreas.get() && inNether() && mode == FollowMode.Recent;
+    }
+
+    private boolean isCheckoutSpot(ChunkPos chunk) {
+        if (chunk == null || chunkData().getCheckoutCandidate(chunk) != 1) return false;
+        return !(ignoreAreasOn1d12.get() && chunkData().oldTerrain(chunk));
+    }
+
+    private boolean spotReached(ChunkPos chunk) {
+        return ChunkDataManager.withinCheckoutReach(mc.player.getChunkPos(), chunk);
+    }
+
+    private boolean withinFollowRange(ChunkPos chunk) {
+        return Math.hypot(chunk.getCenterX() - mc.player.getX(), chunk.getCenterZ() - mc.player.getZ()) < followRange();
+    }
+
+    /**
+     * The next step of the walk over the area at hand, with a new plan made once the last one is
+     * flown to the end. Null when there is no area to check out within follow range.
+     */
+    private ChunkPos nextCheckoutStep() {
+        ChunkPos step = route.pendingStep(this::isCheckoutSpot, this::spotReached, this::outsideInvestigateRadius, this::withinFollowRange);
+        if (step != null) return step;
+
+        ChunkPos at = mc.player.getChunkPos();
+        ChunkPos seed = checkoutSeed(at, headingYaw());
+        if (seed == null) seed = nearestCheckoutSpot(at);
+        if (seed == null || !withinFollowRange(seed)) return null;
+
+        route.lay(seed, this::isCheckoutSpot, this::spotReached, checkoutClusterGap.get(), at, travelDirX(), travelDirZ());
+        if (!route.isEmpty()) chat.important("[TrailFollower] " + route.plan.size() + " spot" + (route.plan.size() == 1 ? "" : "s") + " to check out, starting at " + route.plan.get(0));
+
+        return route.pendingStep(this::isCheckoutSpot, this::spotReached, this::outsideInvestigateRadius, this::withinFollowRange);
+    }
+
+    //the spot within checkoutDistance lying furthest off the heading: what the hunt has just flown past
+    private ChunkPos checkoutSeed(ChunkPos from, double yaw) {
+        int reach = checkoutDistance.get();
+        ChunkPos best = null;
+        double bestAngle = 0;
+
+        for (int x = -reach; x <= reach; x++) {
+            for (int z = -reach; z <= reach; z++) {
+                ChunkPos candidate = new ChunkPos(from.x + x, from.z + z);
+                if (!isCheckoutSpot(candidate) || outsideInvestigateRadius(candidate) || spotReached(candidate)) continue;
+
+                double angle = Math.abs(TrailGoals.angleDiff(yaw, -Math.toDegrees(Math.atan2(x, z))));
+                if (angle > bestAngle) {
+                    bestAngle = angle;
+                    best = candidate;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    //the nearest spot within follow range, by Manhattan distance
+    private ChunkPos nearestCheckoutSpot(ChunkPos from) {
+        int reach = (int) Math.ceil(followRange() / 16.0);
+        ChunkPos nearest = null;
+        int bestDistance = Integer.MAX_VALUE;
+
+        for (int x = -reach; x <= reach; x++) {
+            for (int z = -reach; z <= reach; z++) {
+                int distance = Math.abs(x) + Math.abs(z);
+                if (distance >= bestDistance) continue;
+
+                ChunkPos candidate = new ChunkPos(from.x + x, from.z + z);
+                if (!isCheckoutSpot(candidate) || spotReached(candidate)) continue;
+
+                bestDistance = distance;
+                nearest = candidate;
+            }
+        }
+
+        return nearest;
+    }
+
+    private void setExploreGoal(ChunkPos target) {
+        if (!target.equals(goal)) resetBacktrackWatch();
+        goal = target;
+        status = Status.ExploreArea;
+    }
+
+    /**
+     * Sets off for a spot of the plan. Set off for more than CHECKOUT_MAX_TRIES times without getting
+     * there, it is given up instead and false comes back. Only a departure counts, not a scan that
+     * finds the flight still on its way.
+     */
+    private boolean departTo(ChunkPos spot) {
+        int tries = checkoutTries.getOrDefault(spot, 0);
+        if (tries > CHECKOUT_MAX_TRIES) {
+            chat.debug("[TrailFollower] set off for " + spot + " " + tries + " times without getting there -- giving it up");
+            chunkData().putCheckoutCandidate(spot, -1);
+            return false;
+        }
+
+        if (!spot.equals(goal)) checkoutTries.put(spot, tries + 1);
+        setExploreGoal(spot);
+        return true;
+    }
+
+    /** The next spot of the area set off for, a second ask when the first was given up; false with none. */
+    private boolean exploreNext() {
+        for (int ask = 0; ask < 2; ask++) {
+            ChunkPos next = nextCheckoutStep();
+            if (next == null) return false;
+            if (departTo(next)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Checking an area out. A spot reached is taken off; a trail passed behind is investigated first
+     * (it comes back to the trail, not to this spot); then the next spot of the plan. With none left,
+     * back to where the trail was left, or following on from here. A spot the flight gets no nearer to
+     * for backtrack-timeout-seconds -- or gets stuck on the way to -- is marked suspicious and given up.
+     */
+    private void exploring(FollowMode mode) {
+        chat.debug(".ExploreArea");
+
+        if (goal != null) {
+            boolean checkout = isCheckoutSpot(goal);
+            if (checkout ? spotReached(goal) : reached(goal, reachedChunks())) {
+                if (checkout) chunkData().putCheckoutCandidate(goal, -1);
+                chat.debug("[TrailFollower] " + (checkout ? "checkout spot" : "area") + " reached: " + goal);
+                goal = null;
+            } else if (backtrackStalled()) {
+                if (!giveUpCheckoutSpot("no nearer in " + backtrackTimeoutSeconds.get() + "s")) {
+                    chat.important("[TrailFollower] got no nearer to the area at " + goal + " -- exploring from here");
+                    goal = null;
+                }
+            }
+        }
+
+        ChunkPos passed = passedGoal(mode);
+        if (passed != null) {
+            startInvestigation(passed);
+            return;
+        }
+
+        //on the way to a new 1.12 area: flown to before its spots are planned
+        if (goal != null && !isCheckoutSpot(goal)) return;
+
+        if (exploreNext()) return;
+
+        //the area is done with
+        route.clear();
+        goal = null;
+
+        if (trailSpot != null && !reached(trailSpot, reachedChunks())) {
+            chat.important("[TrailFollower] area explored -- back to the trail at " + trailSpot);
+            goal = trailSpot;
+            status = Status.Backtracking;
+            resetBacktrackWatch();
+        } else {
+            status = Status.Following;
+            intervalCounter = scanInterval.get();
+        }
+    }
+
+    /**
+     * A checkout spot that cannot be got to, while exploring: marked suspicious (something that keeps
+     * an account away is usually something somebody built -- no indicator fires, though, since the
+     * account found nothing, it only failed to look) and taken off, and the next decision comes at
+     * once. False when the goal is no checkout spot.
+     */
+    private boolean giveUpCheckoutSpot(String why) {
+        if (status != Status.ExploreArea || !isCheckoutSpot(goal)) return false;
+
+        chat.important("[TrailFollower] " + why + " to " + goal + " -- marking it suspicious and moving on");
+
+        PortalSkipDetector detector = PortalSkipDetector.get();
+        if (detector != null) detector.markSuspicious(goal, "could not be reached while checking an area out");
+        chunkData().putCheckoutCandidate(goal, -1);
+
+        goal = null;
+        resetStuckWatch();
+        intervalCounter = scanInterval.get();
+        return true;
     }
 
     private void goalReached() {
@@ -1264,6 +1513,12 @@ public class TrailFollower extends Module {
         ChunkPos passed = passedGoal(mode);
         if (passed != null) {
             startInvestigation(passed);
+            return;
+        }
+
+        //an area worth checking out comes before the trail that led to it
+        if (exploreApplies(mode) && exploreNext()) {
+            chat.debug("[TrailFollower] checking out " + goal);
             return;
         }
 
@@ -1844,6 +2099,9 @@ public class TrailFollower extends Module {
             stuckWalks = 0;
             return;
         }
+
+        //a checkout spot the flight cannot get to is not worth walking to: marked and passed over
+        if (giveUpCheckoutSpot("stuck on the way")) return;
 
         startUnstuckWalk(moved);
     }

@@ -665,6 +665,19 @@ public class PortalSkipDetector extends Module {
     }
 
     /**
+     * Writes a chunk up as somewhat suspicious without an indicator firing: ground that could not be
+     * reached is a reading of its own but not a measurement, so nothing answers for it. A chunk
+     * already at least that suspicious is left as measured.
+     */
+    public void markSuspicious(ChunkPos chunkPos, String why) {
+        double level = highSusLvlThresh.get() + 1;
+        if (chunkData().getSusLvl(chunkPos) >= level) return;
+
+        putSusLvl(chunkPos, level, false);
+        HighwayScanAddon.LOG.info("PortalSkipDetector: {} marked suspicious -- {}", chunkPos, why);
+    }
+
+    /**
      * Writes a chunk up as very suspicious because an indicator fired at it, unreported so the mark
      * does not answer for itself again. A chunk already over the threshold is left as measured.
      */

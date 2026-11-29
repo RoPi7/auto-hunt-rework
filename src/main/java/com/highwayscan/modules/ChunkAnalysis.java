@@ -120,6 +120,13 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
+    private final Setting<Boolean> filterPortalSusSpots = sgDeep.add(new BoolSetting.Builder()
+        .name("filterPortalSusSpots")
+        .description("Rule out the spots worth checking out (trail-follower's explore-areas) within two chunks of a nether portal: a portal is somebody having been there already, which explains the area.")
+        .defaultValue(false)
+        .build()
+    );
+
     private final Setting<Boolean> filterSusInNewchunks = sgDeep.add(new BoolSetting.Builder()
         .name("filter-sus-in-newchunks")
         .description("Discard the suspicious findings (pillars, lava, air) in chunks generated for the account.")
@@ -594,6 +601,9 @@ public class ChunkAnalysis extends Module {
         //the area scans read what the analysis above has just written, in an order of their own
         AreaAnalysis area = AreaAnalysis.get();
         if (area != null && area.isActive()) area.tick(mc.player.getChunkPos());
+
+        //and the checkout spots the account has now seen, whether or not the scans run
+        if (area != null) area.markReachedCheckouts(mc.player.getChunkPos());
     }
 
     //=== the deep pass ========================================================================================
@@ -732,6 +742,7 @@ public class ChunkAnalysis extends Module {
 
         if (portalFound) {
             chunkData.putPortal(chunkPos, 1);
+            if (filterPortalSusSpots.get()) ruleOutCheckouts(chunkPos, false);
             if (pingPortals.get()) Reactions.chime();
             finder.pingOrDc(TrailFinder.Indicator.Portal, "Portal found", chunkPos);
             if (PlayerUtils.getDimension() == Dimension.Overworld) finder.checkUnlinkedPortal(chunkPos);
@@ -787,6 +798,21 @@ public class ChunkAnalysis extends Module {
         }
 
         if (finder.isActive()) searchEdges(chunkPos, chunk);
+    }
+
+    //how far round a chunk the checkout spots are ruled out
+    private static final int CHECKOUT_RULE_OUT_RADIUS = 2;
+
+    /** The checkout spots within two chunks of this one taken off; the chunk itself too unless exceptCenter. */
+    private void ruleOutCheckouts(ChunkPos center, boolean exceptCenter) {
+        ChunkDataManager chunkData = chunkData();
+        for (int x = -CHECKOUT_RULE_OUT_RADIUS; x <= CHECKOUT_RULE_OUT_RADIUS; x++) {
+            for (int z = -CHECKOUT_RULE_OUT_RADIUS; z <= CHECKOUT_RULE_OUT_RADIUS; z++) {
+                if (exceptCenter && x == 0 && z == 0) continue;
+                ChunkPos pos = new ChunkPos(center.x + x, center.z + z);
+                if (chunkData.getCheckoutCandidate(pos) == 1) chunkData.putCheckoutCandidate(pos, -1);
+            }
+        }
     }
 
     //--- cave disturbances ------------------------------------------------------------------------------------
@@ -1003,7 +1029,12 @@ public class ChunkAnalysis extends Module {
     }
 
     private void blockUpdate(BlockPos pos, Block block) {
-        if (newChunkBlocks.get().contains(block)) chunkData().putUnfinishedChunk(new ChunkPos(pos), 1);
+        if (newChunkBlocks.get().contains(block)) {
+            ChunkPos chunk = new ChunkPos(pos);
+            chunkData().putUnfinishedChunk(chunk, 1);
+            //ground still settling around them: the checkout spots two chunks round are ruled out
+            ruleOutCheckouts(chunk, true);
+        }
 
         if (alertBlocks.get().contains(block)) {
             chunkData().putUnfinishedChunk(new ChunkPos(pos), 1);

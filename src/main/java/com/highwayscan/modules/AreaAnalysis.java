@@ -335,6 +335,36 @@ public class AreaAnalysis extends Module {
         });
     }
 
+    //the 1.12 area found last, not yet taken by trail-follower's explore-areas
+    private volatile ChunkPos latestAreaGoal1d12 = null;
+
+    /** The 1.12 area found last, once: taking it is what makes it old news. */
+    public ChunkPos takeLatestAreaGoal1d12() {
+        ChunkPos found = latestAreaGoal1d12;
+        latestAreaGoal1d12 = null;
+        return found;
+    }
+
+    /**
+     * In the nether, the checkout spots the account has come near enough to count as seen, taken
+     * off. Called by chunk-analysis every tick, whether or not this module is on: it is trail-
+     * follower's bookkeeping, not an area scan.
+     */
+    public void markReachedCheckouts(ChunkPos playerPos) {
+        if (PlayerUtils.getDimension() != Dimension.Nether) return;
+
+        ChunkDataManager chunkData = chunkData();
+        int r = ChunkDataManager.CHECKOUT_REACHED_RADIUS;
+        for (int x = -r; x <= r; x++) {
+            for (int z = -r; z <= r; z++) {
+                ChunkPos pos = new ChunkPos(playerPos.x + x, playerPos.z + z);
+                if (ChunkDataManager.withinCheckoutReach(playerPos, pos) && chunkData.getCheckoutCandidate(pos) == 1) {
+                    chunkData.putCheckoutCandidate(pos, -1);
+                }
+            }
+        }
+    }
+
     //--- the scans -----------------------------------------------------------------------------------------
 
     private void searchSusAreasD12(ChunkPos chunkPos) {
@@ -356,6 +386,8 @@ public class AreaAnalysis extends Module {
         if (!outcome.accepted() || alreadyScanned) return;
 
         chunkData.putD12AreaCenter(chunkPos, 1);
+        //news for trail-follower's explore-areas, taken by it once
+        latestAreaGoal1d12 = chunkPos;
 
         ChunkAnalysis chunkAnalysis = Modules.get().get(ChunkAnalysis.class);
         if (chunkAnalysis != null && chunkAnalysis.pingPortals.get()) Reactions.chime();
@@ -379,7 +411,11 @@ public class AreaAnalysis extends Module {
         if (!outcome.complete()) return;
 
         chunkData.putHasScannedPacketSusArea(chunkPos, true);
-        if (outcome.accepted()) chunkData.putPacketSusAreaCenter(chunkPos, 1);
+        if (outcome.accepted()) {
+            chunkData.putPacketSusAreaCenter(chunkPos, 1);
+            //the middle of a loaded area: a spot worth checking out
+            chunkData.putCheckoutCandidate(chunkPos, 1);
+        }
     }
 
     private void searchSpawnAreas(ChunkPos chunkPos) {
@@ -404,7 +440,10 @@ public class AreaAnalysis extends Module {
         //later: the flag latches only once the centre's own verdict cannot change
         if (!outcome.accepted() || chunkData.getHasScannedTrailCenter(chunkPos)) chunkData.putHasScannedSpawnlessArea(chunkPos, 1);
 
-        if (outcome.accepted() && chunkData.getTrailCenter(chunkPos) == 1) chunkData.putSpawnlessArea(chunkPos, 1);
+        if (outcome.accepted() && chunkData.getTrailCenter(chunkPos) == 1) {
+            chunkData.putSpawnlessArea(chunkPos, 1);
+            chunkData.putCheckoutCandidate(chunkPos, 1);
+        }
     }
 
     private void searchTrailCenters(ChunkPos chunkPos) {
@@ -495,6 +534,9 @@ public class AreaAnalysis extends Module {
             chunkData.putFlowSusAreaCenter(chunkPos, flowSusLvl);
 
             if (chunkData.getPacketSusAreaCenter(chunkPos) > -1) {
+                //a flow-free centre in a loaded area is a reading of its own, not a spot left to check out
+                chunkData.putCheckoutCandidate(chunkPos, -1);
+
                 //the densest cluster of position-relevant mobs in the 3x3 around it
                 List<Vec3d> mobs = new ArrayList<>();
                 for (int x = -1; x <= 1; x++) {
@@ -523,6 +565,7 @@ public class AreaAnalysis extends Module {
 
             //a flow-free centre on a spawnless area
             if (chunkData.getSpawnlessArea(chunkPos) == 1) {
+                chunkData.putCheckoutCandidate(chunkPos, -1);
                 if (pingSusAreas.get()) pingNextTick = true;
                 if (detector.enabled(PortalSkipDetector.Indicator.SpawnlessArea)) {
                     detector.pingOrDc(PortalSkipDetector.Indicator.SpawnlessArea, "Spawnless area found", chunkPos);

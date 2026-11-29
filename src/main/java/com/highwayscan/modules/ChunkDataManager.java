@@ -879,6 +879,30 @@ public class ChunkDataManager extends Module {
         write(chunkPos, r -> r.indicatorWeights, total);
     }
 
+    /**
+     * A spot worth checking out for trail-follower's explore-areas (1), or one seen or ruled out
+     * (-1). Nothing new is collected on 1.12 ground while ignore-on-1d12 is on; taking a spot off
+     * always goes through, or old ones would stay on the map for good.
+     */
+    public void putCheckoutCandidate(ChunkPos chunkPos, int val) {
+        if (val > 0) {
+            TrailFollower follower = TrailFollower.get();
+            if (follower != null && follower.ignoreAreasOn1d12.get() && oldTerrain(chunkPos)) return;
+        }
+        write(chunkPos, r -> r.checkoutCandidates, val);
+    }
+
+    public int getCheckoutCandidate(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.checkoutCandidates, -1);
+    }
+
+    /** How near a checkout spot counts as seen: Manhattan, in chunks, as trail-follower's arrival measures. */
+    public static final int CHECKOUT_REACHED_RADIUS = 3;
+
+    public static boolean withinCheckoutReach(ChunkPos from, ChunkPos to) {
+        return Math.abs(from.x - to.x) + Math.abs(from.z - to.z) < CHECKOUT_REACHED_RADIUS;
+    }
+
     public int getOwnTrail(ChunkPos chunkPos) {
         return read(chunkPos, r -> r.ownTrail, -1);
     }
