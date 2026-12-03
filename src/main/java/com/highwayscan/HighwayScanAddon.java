@@ -20,6 +20,7 @@ import com.highwayscan.modules.RemoteFoundation;
 import com.highwayscan.modules.TrailFollower;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
+import com.highwayscan.utils.LavaEscape;
 import com.mojang.logging.LogUtils;
 import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
@@ -68,6 +69,16 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new RemoteFoundation());
 
         Hud.get().register(ChunkRadar.INFO);
+
+        //the lava escape works on its own whenever highway-scan or trail-follower is on, and speaks
+        //through whichever of them that is
+        LavaEscape.chatSource = () -> {
+            TrailFollower follower = TrailFollower.get();
+            if (follower != null && follower.isActive()) return follower.chatLog();
+            HighwayScan hunt = HighwayScan.get();
+            return hunt == null ? null : hunt.chatLog();
+        };
+        LavaEscape.register();
     }
 
     @Override

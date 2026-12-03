@@ -125,4 +125,55 @@ public final class Pathing {
     public static boolean getToBlockActive() {
         return available() && BaritoneBridge.getToBlockActive();
     }
+
+    //--- stuck handling ---
+
+    /**
+     * The path Baritone is walking -- the red line it draws -- from the node it has got to onwards,
+     * at most maxNodes of them. Null when it is walking nowhere, or the path could not be read.
+     */
+    public static java.util.List<BlockPos> walkingPath(int maxNodes) {
+        return available() ? BaritoneBridge.walkingPath(maxNodes) : null;
+    }
+
+    /**
+     * The stretch of the elytra process's planned flight around the account, as Baritone draws it,
+     * at most maxNodes of them -- there from the moment a flight is computed, long before the account
+     * leaves the ground. Null when there is none, or it cannot be read (see {@link #flightPathReadable()}).
+     */
+    public static java.util.List<BlockPos> flightPath(int maxNodes) {
+        return available() ? BaritoneBridge.flightPath(maxNodes) : null;
+    }
+
+    /**
+     * Whether the elytra process's flight line can be read at all, which is not the same as there
+     * being one: the API has no way to it, so it is found by reflection, and it can only be found
+     * while Baritone has a line to find it by.
+     */
+    public static boolean flightPathReadable() {
+        return available() && BaritoneBridge.flightPathReadable();
+    }
+
+    /** Whether Baritone's elytra process has somewhere it is flying to. */
+    public static boolean elytraHasDestination() {
+        return available() && BaritoneBridge.elytraHasDestination();
+    }
+
+    //--- lava escape ---
+
+    /**
+     * Whether Baritone's custom goal process still holds a goal it works towards, path or no path:
+     * the one set by {@link #pathTo}. It stops both on arriving and on finding no way.
+     */
+    public static boolean goalActive() {
+        return available() && BaritoneBridge.goalActive();
+    }
+
+    /**
+     * The positions of the path Baritone is walking, from the node it is on, at most max of them;
+     * empty when it walks none.
+     */
+    public static java.util.List<BlockPos> pathAhead(int max) {
+        return available() ? BaritoneBridge.pathAhead(max) : java.util.List.of();
+    }
 }

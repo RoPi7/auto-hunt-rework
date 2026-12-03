@@ -163,11 +163,30 @@ decides; in between it flies.
   for it -- a jump where three blocks overhead are free, the elytra opened level on the way down;
   elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
   goes into an empty hotbar slot when there is none in the hotbar.
-- **Stuck** (distilled): covering less than `stuck-distance` (15) blocks in `stuck-seconds` (10) while
-  it should be flying walks the account towards its goal with Baritone for `unstuck-walk-seconds` (9)
-  -- once more if it is still under a ceiling -- and takes off again; `stuck-walks-to-log-off` (5)
-  walks in a row without a flight getting anywhere log off. The old dig, ledge-step and escape
-  mechanics are not ported.
+- **Stuck**: the old stash hunt's stuck handling, whole (the helper `TrailUnstuck`). Every
+  `stuck-interval` ticks the follower checks it has covered `stuck-distance`: three checks short is a
+  soft stuck (status Stuck; the next decision follows afresh), nine short -- or less than
+  `long-stuck-dist` over `long-stuck-interval` checks -- a hard stuck. Then a checkout spot being
+  explored is given up and marked suspicious; otherwise an account in the air is sent
+  `midair-stuck-blocks` along the travel direction, one high up in the nether (`dig-down-above-y`)
+  digs down into the open space below it, one with Baritone's path within `dig-to-path-range` digs
+  onto it, and failing those it walks to a spot within `unstuck-spot-chunks` with `unstuck-headroom`,
+  open ground round it and room to glide -- or towards the goal when there is none -- for up to
+  `unstuck-walk-duration` ticks, ending early once it can take off and walking on while still under a
+  ceiling. Every takeoff is checked first: room overhead, an enclosure, Baritone's line in sight in the
+  nether (`takeoff-needs-line`, given in to after `takeoff-line-tries`), walls all round; refused, the
+  follower steps off a ledge, digs onto the line or walks somewhere better instead of jumping.
+  Takeoffs that fail `takeoff-fail-limit` times from one place mark it enclosed, and the account walks,
+  digs down, then digs towards the goal (`escape-dig-seconds`) until it is `escape-distance` out.
+  Baritone failing to plan the nether flight for `segment-fail-walk-seconds` walks it somewhere else to
+  ask again, a crack too low to stand up in is crawled out of, soul sand is mined on a walk
+  (`dig-soul-sand-while-walking`, off), and a glide that hits a wall turns away on the clearest
+  heading. If all of that still covers less than the `hardstuck-guard`'s distances in
+  `short-window-minutes` / `long-window-minutes`, the account logs off (the old black box's guard,
+  without its dumps or shutdown).
+- **Lava**: the lava escape (below) has the account while it runs: Pitch40 goes off, the stuck
+  handling drops what it had going and the follower stands aside, then carries on from wherever the
+  escape left it.
 - **Supplies**: as highway-scan -- AutoRegear's needs, plus firework rockets (both flights burn them;
   put them on `regear-items` so the regear fetches them) -- with `refill-on-empty` and
   `log-off-when-unsupplied`. A regear may start in the air: AutoRegear's midair brake stops the
@@ -191,6 +210,24 @@ decides; in between it flies.
   (`render-checkout-route`).
 - Not ported: skip goals and trail centres as goals, the phase follow mode, the priority system,
   MakePortal and the home dimension, explore-areas-overworld.
+
+### Lava escape
+
+The old lava escape, as a helper (`utils/LavaEscape`) rather than a module: no settings, its old
+defaults as constants, running by itself whenever `highway-scan` or `trail-follower` is on and saying
+things through that module's chat switches. When the account is still in lava below y 32 after three
+seconds -- time for Baritone to walk out of a lake's edge by itself -- it cancels Baritone and works
+down a ladder of ways out: first it rockets on the elytra towards open air it has a clear line to
+(where the account was just before it fell in, the space overhead, Baritone's planned path, or any air
+pocket a sweep finds nearby); failing that it swims to a surface spot it can take off from, then to a
+shore within six chunks, then to a ledge where it places a block to stand on, and only last digs a
+standing space into the ledge. Lava above the pool, a flow over a ledge, is walked out of with Baritone
+instead. It never takes the hand off an apple AutoGap is eating, gives an already-running Baritone
+elytra flight a few seconds first, and lets go of the account briefly every few seconds. While it runs,
+highway-scan and trail-follower stand aside (their elytra fly off, nothing else touched) and carry on
+from wherever it left the account. After 90 seconds without success, or five escapes from the same lake
+in a row, it hands the account back for a minute. Its digging keeps block breaking alive with the mouse
+released (`BlockBreakingKeepAliveMixin`). The old water escape is not ported.
 
 ### AutoRegear
 

@@ -5,6 +5,7 @@ import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.utils.Heading;
+import com.highwayscan.utils.LavaEscape;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChunkLoading;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -356,6 +357,11 @@ public class HighwayScan extends Module {
 
     private final ChatLog chat = ChatLog.both(this);
 
+    /** This module's chat switches, for the helpers that speak while it is on (the lava escape). */
+    public ChatLog chatLog() {
+        return chat;
+    }
+
     public enum Status { Following, Investigating, Backtracking }
 
     public Status status = Status.Following;
@@ -640,6 +646,8 @@ public class HighwayScan extends Module {
     //the queue must not be read as being out of everything
     private ClientWorld lastWorld = null;
     private int ticksSinceJoin = 0;
+    //whether the hunt is out of the lava escape's way, so it carries on once the escape is over
+    private boolean standingAsideForLava = false;
     private int emptyInventoryTicks = 0;
     private static final int JOIN_GRACE_TICKS = 20 * 4;
     private static final int EMPTY_INVENTORY_GRACE_TICKS = 20 * 15;
@@ -663,6 +671,27 @@ public class HighwayScan extends Module {
         if (inLoginLimbo()) {
             quiet("sat in the login limbo at " + mc.player.getBlockX() + " " + mc.player.getBlockZ());
             return;
+        }
+
+        //The lava escape has the account: its keys, its Baritone, its elytra. The Bounce flight goes off
+        //once -- it sets keys and pitch every tick -- and nothing else here is touched until it is out,
+        //not even the glide, which may well be the escape's own.
+        if (LavaEscape.get().isEscaping()) {
+            if (!standingAsideForLava) {
+                standingAsideForLava = true;
+                AddonElytraFly efly = efly();
+                if (efly != null && efly.isActive()) efly.toggle();
+                chat.debug("[HighwayScan] the lava escape has the account -- standing aside");
+            }
+            quiet("standing aside for the lava escape");
+            return;
+        }
+
+        //out again: carried on from wherever the escape left the account, as after a regear
+        if (standingAsideForLava) {
+            standingAsideForLava = false;
+            chat.debug("[HighwayScan] the lava escape is over -- carrying on from here");
+            regearFinished();
         }
 
         if (PlayerUtils.getDimension() != Dimension.Nether) {

@@ -7,6 +7,9 @@ import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
+import com.highwayscan.utils.LavaEscape;
+import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
+import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.widgets.WWidget;
@@ -40,10 +43,10 @@ import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
+import net.minecraft.network.packet.s2c.play.EntityDamageS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -68,10 +71,11 @@ import java.util.function.Predicate;
  * Stay. The website's goal, set through the remote foundation, takes over from every mode.
  *
  * In the nether Baritone's elytra process flies, and the follower takes off for it; elsewhere the
- * addon's elytra fly in Pitch40, steered at the goal. Getting nowhere for stuck-seconds walks the
- * account towards its goal with Baritone for a while and takes off again; stuck-walks-to-log-off of
- * those in a row log it off. better-auto-log is armed with the run, and every logoff goes through
- * the remote foundation.
+ * addon's elytra fly in Pitch40, steered at the goal. The old hunt's stuck handling is in
+ * TrailUnstuck, which this drives: the stuck check, the walks to somewhere with room to take off
+ * from, the digs, the enclosure escape and the takeoff's refusals; too little ground covered for
+ * minutes on end logs off (hardstuck-guard). better-auto-log is armed with the run, and every logoff
+ * goes through the remote foundation.
  */
 public class TrailFollower extends Module {
     public final SettingGroup sgGeneral = settings.getDefaultGroup();
@@ -120,8 +124,6 @@ public class TrailFollower extends Module {
     private static final int JUMP_RETRY_TICKS = 20;
     private static final int OPEN_WINDOW_TICKS = 20;
     private static final int OPEN_RETRY_TICKS = 3;
-    //room over the head a takeoff needs
-    private static final int TAKEOFF_HEADROOM = 3;
     //how long Baritone's elytra process may stay idle before it is asked again for the same goal
     private static final int ELYTRA_RESTART_TICKS = 40;
 
@@ -134,7 +136,8 @@ public class TrailFollower extends Module {
 
     public enum LostBehaviour { LogOff, Stay, PickRandom }
 
-    public enum Status { Following, Backtracking, Investigating, ExploreArea, Lost }
+    //Stuck: the stuck check's soft stuck, which the next decision turns back into Following
+    public enum Status { Following, Backtracking, Investigating, ExploreArea, Lost, Stuck }
 
     public enum GridDirection { Positive, Negative }
 
@@ -570,39 +573,279 @@ public class TrailFollower extends Module {
 
     // Stuck handling
 
-    public final Setting<Integer> stuckDistance = sgStuck.add(new IntSetting.Builder()
+    public final Setting<Integer> stuckDist = sgStuck.add(new IntSetting.Builder()
         .name("stuck-distance")
-        .description("Covering less than this many blocks in stuck-seconds while it should be flying counts as stuck.")
+        .description("The stuck check runs every stuck-interval ticks while the account should be getting somewhere. Covering less than this many blocks since the last time it did counts against it: three checks in a row is a soft stuck (the next decision starts afresh, as Following), nine is a hard stuck, which does something about it -- a goal along the travel direction when in the air, a dig down when high in the nether, a dig onto Baritone's path when one is in reach, otherwise a stuck walk.")
         .defaultValue(15)
-        .min(1)
-        .sliderRange(1, 200)
+        .sliderMax(500)
         .build()
     );
 
-    public final Setting<Integer> stuckSeconds = sgStuck.add(new IntSetting.Builder()
-        .name("stuck-seconds")
-        .description("The time stuck-distance has to be covered in.")
-        .defaultValue(10)
-        .min(1)
-        .sliderRange(1, 120)
+    public final Setting<Integer> stuckInterval = sgStuck.add(new IntSetting.Builder()
+        .name("stuck-interval")
+        .description("Ticks between two stuck checks.")
+        .defaultValue(20)
+        .sliderMax(500)
         .build()
     );
 
-    public final Setting<Integer> unstuckWalkSeconds = sgStuck.add(new IntSetting.Builder()
-        .name("unstuck-walk-seconds")
-        .description("How long a stuck account walks towards its goal with Baritone before it takes off again; a walk still under a ceiling then goes on for as long again, once.")
-        .defaultValue(9)
-        .min(1)
-        .sliderRange(1, 60)
+    public final Setting<Integer> longStuckDist = sgStuck.add(new IntSetting.Builder()
+        .name("long-stuck-dist")
+        .description("Covering less than this many blocks in long-stuck-interval checks is a hard stuck as well, however the single checks went.")
+        .defaultValue(500)
+        .sliderMax(5000)
         .build()
     );
 
-    public final Setting<Integer> stuckWalksToLogOff = sgStuck.add(new IntSetting.Builder()
-        .name("stuck-walks-to-log-off")
-        .description("How many unstuck walks in a row, with no flight getting anywhere in between, before the account logs off. 0 never logs off for it.")
+    public final Setting<Integer> longStuckInterval = sgStuck.add(new IntSetting.Builder()
+        .name("long-stuck-interval")
+        .description("How many stuck checks the long check measures long-stuck-dist over.")
+        .defaultValue(300)
+        .sliderMax(500)
+        .build()
+    );
+
+    public final Setting<Integer> unstuckWalkDuration = sgStuck.add(new IntSetting.Builder()
+        .name("unstuck-walk-duration")
+        .description("Ticks a stuck walk holds the decisions off for: the walk ends at the decision after them, or as soon as it stands somewhere it can take off from, or Baritone has nowhere left to go. A walk still walking under a ceiling is given its time again, up to five times.")
+        .defaultValue(180)
+        .sliderMax(500)
+        .build()
+    );
+
+    public final Setting<Integer> digToPathSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("dig-to-path-seconds")
+        .description("How long a stuck account spends digging onto Baritone's own path -- the red line it draws -- before falling back to a stuck walk. Being stuck usually means the path is fine and the account cannot get onto it: a block in the way, or the line running under the floor. 0 goes straight to the walk.")
         .defaultValue(5)
         .min(0)
-        .sliderRange(0, 20)
+        .sliderMax(60)
+        .build()
+    );
+
+    public final Setting<Integer> digToPathRange = sgStuck.add(new IntSetting.Builder()
+        .name("dig-to-path-range")
+        .description("How near a node of that path has to be, in blocks, to be worth digging at.")
+        .defaultValue(6)
+        .min(1)
+        .sliderMax(32)
+        .build()
+    );
+
+    public final Setting<Boolean> takeoffNeedsLine = sgStuck.add(new BoolSetting.Builder()
+        .name("takeoff-needs-line")
+        .description("In the nether, somewhere only counts as somewhere to take off from when Baritone's line is in sight from it, nothing in the way. Room overhead alone is satisfied by a flat room with a ceiling, which no elytra gets out of. The overworld has no line to ask about.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Integer> takeoffLineTries = sgStuck.add(new IntSetting.Builder()
+        .name("takeoff-line-tries")
+        .description("How many times to work towards the line -- a flight asked for, a dig onto it, a walk towards the goal -- before jumping anyway without it. On the roof the line runs under the bedrock and no walk brings it into sight. 0 never gives in.")
+        .defaultValue(3)
+        .min(0)
+        .sliderMax(20)
+        .visible(takeoffNeedsLine::get)
+        .build()
+    );
+
+    public final Setting<Integer> takeoffLineRange = sgStuck.add(new IntSetting.Builder()
+        .name("takeoff-line-range")
+        .description("How far away, in blocks, a piece of that line still counts as in sight.")
+        .defaultValue(32)
+        .min(4)
+        .sliderMax(128)
+        .visible(takeoffNeedsLine::get)
+        .build()
+    );
+
+    public final Setting<Boolean> digDownWhenStuck = sgStuck.add(new BoolSetting.Builder()
+        .name("dig-down-when-stuck")
+        .description("A stuck account high up in the nether digs down into whatever open space is under it -- through the block it stands on, taking the fall, and the elytra opens in it. An enclosed account digs down from any height, setting or not.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Integer> digDownAboveY = sgStuck.add(new IntSetting.Builder()
+        .name("dig-down-above-y")
+        .description("Only an account above this digs down to get unstuck; below it the walk and the dig onto Baritone's path are the better answers.")
+        .defaultValue(100)
+        .min(-64)
+        .sliderMax(320)
+        .visible(digDownWhenStuck::get)
+        .build()
+    );
+
+    public final Setting<Integer> digDownSearch = sgStuck.add(new IntSetting.Builder()
+        .name("dig-down-search")
+        .description("How far down to look for that open space, in blocks. Bedrock and lava end the search where they are found.")
+        .defaultValue(64)
+        .min(2)
+        .sliderMax(256)
+        .visible(digDownWhenStuck::get)
+        .build()
+    );
+
+    public final Setting<Integer> digDownAir = sgStuck.add(new IntSetting.Builder()
+        .name("dig-down-air")
+        .description("How many blocks of air in a row, straight down, count as somewhere worth dropping into.")
+        .defaultValue(3)
+        .min(2)
+        .sliderMax(16)
+        .visible(digDownWhenStuck::get)
+        .build()
+    );
+
+    public final Setting<Integer> digDownSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("dig-down-seconds")
+        .description("How long one dig down is given before the account is handed back to the rest of the stuck handling. A shaft part of the way down is dug on from where it stopped the next time.")
+        .defaultValue(15)
+        .min(1)
+        .sliderMax(120)
+        .visible(digDownWhenStuck::get)
+        .build()
+    );
+
+    public final Setting<Integer> midairStuckBlocks = sgStuck.add(new IntSetting.Builder()
+        .name("midair-stuck-blocks")
+        .description("How far along the travel direction to send an account that is hard stuck in the air, in blocks: hovering, circling or caught under a ceiling, it has nothing under it to dig and nowhere to walk. Flown to as a backtrack, whatever the mode, till reached or no nearer in backtrack-timeout-seconds.")
+        .defaultValue(500)
+        .min(16)
+        .sliderMax(4000)
+        .build()
+    );
+
+    public final Setting<Integer> unstuckHeadroom = sgStuck.add(new IntSetting.Builder()
+        .name("unstuck-headroom")
+        .description("How much air a spot needs over it, in blocks, for a stuck walk to make for it to take off from.")
+        .defaultValue(6)
+        .min(2)
+        .sliderMax(20)
+        .build()
+    );
+
+    public final Setting<Integer> unstuckSpotChunks = sgStuck.add(new IntSetting.Builder()
+        .name("unstuck-spot-chunks")
+        .description("How far around the account, in chunks (Manhattan, loaded chunks only), to look for somewhere to take off from.")
+        .defaultValue(4)
+        .min(1)
+        .sliderMax(12)
+        .build()
+    );
+
+    public final Setting<Integer> unstuckSpotCone = sgStuck.add(new IntSetting.Builder()
+        .name("unstuck-spot-cone")
+        .description("How wide a cone round the direction of the goal that spot may lie in, in degrees. 360 looks all round.")
+        .defaultValue(150)
+        .min(10)
+        .sliderMax(360)
+        .build()
+    );
+
+    public final Setting<Integer> takeoffFailLimit = sgStuck.add(new IntSetting.Builder()
+        .name("takeoff-fail-limit")
+        .description("How many nether takeoffs may fail from the same place -- a jump that comes back down without flying -- before the place counts as enclosed, and the account walks and digs its way out instead of jumping again.")
+        .defaultValue(3)
+        .min(1)
+        .sliderMax(10)
+        .build()
+    );
+
+    public final Setting<Integer> takeoffOpenRange = sgStuck.add(new IntSetting.Builder()
+        .name("takeoff-open-range")
+        .description("How far a glide needs clear in front of it, in blocks, for a place to count as open: looked along the eight compass directions from eye height. Asked of an enclosure before takeoffs are allowed again, of every spot a stuck walk is sent to, and of the heading a nether jump faces.")
+        .defaultValue(10)
+        .min(3)
+        .sliderMax(40)
+        .build()
+    );
+
+    public final Setting<Integer> takeoffOpenDirections = sgStuck.add(new IntSetting.Builder()
+        .name("takeoff-open-directions")
+        .description("How many of those eight directions have to be clear that far. Two is a corridor.")
+        .defaultValue(2)
+        .min(1)
+        .sliderMax(8)
+        .build()
+    );
+
+    public final Setting<Integer> escapeDistance = sgStuck.add(new IntSetting.Builder()
+        .name("escape-distance")
+        .description("How far from the enclosure, in blocks, the account has to get before a takeoff is tried again without the place having opened up.")
+        .defaultValue(16)
+        .min(4)
+        .sliderMax(100)
+        .build()
+    );
+
+    public final Setting<Boolean> digSoulSandWhileWalking = sgStuck.add(new BoolSetting.Builder()
+        .name("dig-soul-sand-while-walking")
+        .description("Mine the soul sand the account stands in during a stuck walk, so the walk is not slowed by it.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Integer> segmentFailWalkSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("segment-fail-walk-seconds")
+        .description("How long Baritone may keep saying \"Failed to compute next segment\" (or \"...path to destination\") in the nether before the account walks towards the goal -- to a spot with room to take off from where there is one -- and asks for the flight again from there. In the air the flight is called off first and the account lands. A streak with five quiet seconds in it starts over. 0 never walks for it.")
+        .defaultValue(20)
+        .min(0)
+        .sliderMax(120)
+        .build()
+    );
+
+    public final Setting<Integer> escapeDigSeconds = sgStuck.add(new IntSetting.Builder()
+        .name("escape-dig-seconds")
+        .description("How long one dig towards the goal is given when neither walking nor digging down has got the account out of an enclosure: it faces the goal and mines whatever is in front of it. 0 never digs forward.")
+        .defaultValue(15)
+        .min(0)
+        .sliderMax(120)
+        .build()
+    );
+
+    public final Setting<Boolean> hardstuckGuard = sgStuck.add(new BoolSetting.Builder()
+        .name("hardstuck-guard")
+        .description("Log off when the account has covered too little ground (overworld scale: nether blocks count eight) in either window below while the follower was driving it -- flying at a goal or working its way out of somewhere.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Integer> shortWindowMinutes = sgStuck.add(new IntSetting.Builder()
+        .name("short-window-minutes")
+        .description("The short window.")
+        .defaultValue(5)
+        .min(1)
+        .sliderRange(1, 30)
+        .visible(hardstuckGuard::get)
+        .build()
+    );
+
+    public final Setting<Integer> shortDistance = sgStuck.add(new IntSetting.Builder()
+        .name("short-window-distance")
+        .description("Covering less than this many blocks (overworld scale) in the short window logs off.")
+        .defaultValue(250)
+        .min(1)
+        .sliderRange(16, 2000)
+        .visible(hardstuckGuard::get)
+        .build()
+    );
+
+    public final Setting<Integer> longWindowMinutes = sgStuck.add(new IntSetting.Builder()
+        .name("long-window-minutes")
+        .description("The long window.")
+        .defaultValue(10)
+        .min(1)
+        .sliderRange(1, 60)
+        .visible(hardstuckGuard::get)
+        .build()
+    );
+
+    public final Setting<Integer> longDistance = sgStuck.add(new IntSetting.Builder()
+        .name("long-window-distance")
+        .description("Covering less than this many blocks (overworld scale) in the long window logs off.")
+        .defaultValue(1000)
+        .min(1)
+        .sliderRange(16, 5000)
+        .visible(hardstuckGuard::get)
         .build()
     );
 
@@ -729,6 +972,14 @@ public class TrailFollower extends Module {
 
     private final ChatLog chat = ChatLog.both(this);
 
+    //the old hunt's stuck handling, which this drives
+    private final TrailUnstuck unstuck = new TrailUnstuck(this, chat);
+
+    /** This module's chat switches, for the helpers that speak while it is on. */
+    public ChatLog chatLog() {
+        return chat;
+    }
+
     public Status status = Status.Following;
 
     //the goal flown at, where an investigation turned aside and the way the account was heading
@@ -827,11 +1078,11 @@ public class TrailFollower extends Module {
         return MathHelper.wrapDegrees(-Math.toDegrees(Math.atan2(sumX, sumZ)));
     }
 
-    private double travelDirX() {
+    double travelDirX() {
         return -Math.sin(Math.toRadians(travelYaw()));
     }
 
-    private double travelDirZ() {
+    double travelDirZ() {
         return Math.cos(Math.toRadians(travelYaw()));
     }
 
@@ -861,8 +1112,10 @@ public class TrailFollower extends Module {
 
     //--- activation ------------------------------------------------------------------------------------------
 
-    private int intervalCounter = 0;
-    private int tickCounter = 0;
+    //package-private for TrailUnstuck: a walk holds the decisions off by setting the interval counter
+    //below zero, and its stamps are on the tick counter
+    int intervalCounter = 0;
+    int tickCounter = 0;
     private boolean armCompanionsNextTick = false;
 
     @Override
@@ -893,6 +1146,7 @@ public class TrailFollower extends Module {
             Pathing.cancel();
             releaseMovementKeys();
         }
+        unstuck.deactivate();
 
         AddonElytraFly efly = efly();
         if (efly != null && efly.isActive()) efly.toggle();
@@ -905,6 +1159,7 @@ public class TrailFollower extends Module {
 
     /** Everything the follower keeps between ticks, back to the start; run on activation and deactivation alike. */
     private void resetState() {
+        standingAsideForLava = false;
         status = Status.Following;
         goal = null;
         returnGoal = null;
@@ -929,11 +1184,10 @@ public class TrailFollower extends Module {
         elytraAskedAt = Integer.MIN_VALUE / 2;
         lastJumpAt = Integer.MIN_VALUE / 2;
         lastOpenAt = Integer.MIN_VALUE / 2;
-        unstuckWalkTicks = 0;
-        unstuckWalkExtended = false;
-        stuckWalks = 0;
-        stuckCheckPos = null;
-        stuckCheckTicks = 0;
+        elytraHeldTillLanded = false;
+        wasGliding = false;
+        stuckGoal = null;
+        unstuck.reset();
         landingFor = null;
         lastRocketAt = 0;
         lastRocketCount = 99;
@@ -965,9 +1219,9 @@ public class TrailFollower extends Module {
         quietTicks = 0;
         landingFor = null;
         elytraGoal = null;
-        resetStuckWatch();
 
         if (mc.player == null) return;
+        unstuck.abort();
         Pathing.cancel();
         releaseMovementKeys();
     }
@@ -1019,7 +1273,7 @@ public class TrailFollower extends Module {
     private static final int QUIET_TICKS = 20 * 20;
     private static final int QUIET_REPEAT_TICKS = 60 * 20;
 
-    private void quiet(String reason) {
+    void quiet(String reason) {
         if (!reason.equals(quietReason)) {
             quietReason = reason;
             quietTicks = 0;
@@ -1046,6 +1300,8 @@ public class TrailFollower extends Module {
     private ClientWorld lastWorld = null;
     private int ticksSinceJoin = 0;
     private int emptyInventoryTicks = 0;
+    //whether the follower is out of the lava escape's way, so it carries on once the escape is over
+    private boolean standingAsideForLava = false;
 
     @EventHandler
     private void onPostTick(TickEvent.Post event) {
@@ -1055,7 +1311,7 @@ public class TrailFollower extends Module {
             lastWorld = mc.world;
             ticksSinceJoin = 0;
             elytraGoal = null;
-            resetStuckWatch();
+            unstuck.abort();
         }
         ticksSinceJoin++;
 
@@ -1063,6 +1319,38 @@ public class TrailFollower extends Module {
             armCompanionsNextTick = false;
             armCompanionModules();
         }
+
+        //The lava escape has the account: its keys, its Baritone, its elytra, its hotbar slots. The
+        //Pitch40 flight goes off once, the stuck handling drops what it had going, and nothing else is
+        //done -- the stuck watch and the hardstuck guard included -- until it is out.
+        if (LavaEscape.get().isEscaping()) {
+            if (!standingAsideForLava) {
+                standingAsideForLava = true;
+                unstuck.standAside();
+                elytraGoal = null;
+                AddonElytraFly efly = efly();
+                if (efly != null && efly.isActive()) efly.toggle();
+                chat.debug("[TrailFollower] the lava escape has the account -- standing aside");
+            }
+            quiet("standing aside for the lava escape");
+            return;
+        }
+
+        //out again: carried on from wherever the escape left the account, as after a regear
+        if (standingAsideForLava) {
+            standingAsideForLava = false;
+            chat.debug("[TrailFollower] the lava escape is over -- carrying on from here");
+            regearFinished();
+        }
+
+        //a glide that has just hit a wall is turned away from it before anything else gets a say
+        if (unstuck.tickWallTurn()) {
+            quiet("turning away from the wall just hit");
+            return;
+        }
+
+        //too little ground covered for minutes while the follower drives the account logs off
+        if (unstuck.tickHardstuckGuard(drivingTheAccount())) return;
 
         if (HighwayScan.inEndLoginLimbo()) {
             stopFlying();
@@ -1101,6 +1389,13 @@ public class TrailFollower extends Module {
 
         working();
 
+        //wedged in a gap too low to stand up in: crawled out of by hand
+        if (unstuck.continueGapEscape()) return;
+
+        //Baritone unable to plan the flight from here for too long, and the soul sand of a walk
+        unstuck.checkSegmentFailures();
+        unstuck.digSoulSandWhileWalking();
+
         if (!keepSupplied()) return;
 
         checkToggleKillAura();
@@ -1120,20 +1415,67 @@ public class TrailFollower extends Module {
             return;
         }
 
-        //an unstuck walk has the account while it lasts
-        if (unstuckWalkTicks > 0) {
-            tickUnstuckWalk();
-            return;
-        }
+        //a walk that stands somewhere to take off from or has stopped walking is ended, and the digs
+        //own the account while they last
+        if (unstuck.tickBeforeDecisions()) return;
 
+        //the stuck check, every stuck-interval ticks
+        unstuck.tickStuckWatch(!leaveFlightAlone && wantFlight && goal != null);
+
+        //A stuck walk holds the decisions off: it sets the counter below zero. Where it runs out, a
+        //walk still walking under a ceiling is given its time again (the tick is over), and any other
+        //walk ends here before the decision.
         intervalCounter++;
-        if (intervalCounter > scanInterval.get()) decide();
+        if (intervalCounter > scanInterval.get()) {
+            if (unstuck.scanGateHoldsWalk()) return;
+            decide();
+        }
 
         //a decision can log off
         if (!isActive() || mc.player == null || mc.world == null) return;
 
+        //the walk the stuck check or a refused takeoff asked for
+        if (unstuck.startWalkingNextTick) unstuck.startRequestedWalk();
+
+        //a walk is no place for a flight or a takeoff
+        if (unstuck.walking()) {
+            unstuck.cancelTakeoff();
+            return;
+        }
+
         fly();
-        watchStuck();
+    }
+
+    /** Whether the follower is driving the account, for the hardstuck guard: flying at a goal, or working its way out of somewhere. */
+    private boolean drivingTheAccount() {
+        if (HighwayScan.inEndLoginLimbo() || ticksSinceJoin < JOIN_GRACE_TICKS) return false;
+        AutoRegear regear = regear();
+        if (regear != null && regear.currentlyRegearing) return false;
+        if (lagPause.get() && TickRate.INSTANCE.getTimeSinceLastTick() >= 1f) return false;
+        if (landingFor != null) return false;
+        return (!leaveFlightAlone && wantFlight && goal != null) || unstuck.working();
+    }
+
+    //--- what the stuck handling reads --------------------------------------------------------------
+
+    @EventHandler
+    private void onReceiveMessage(ReceiveMessageEvent event) {
+        if (event.getMessage() == null || mc.player == null) return;
+        unstuck.onChatMessage(event.getMessage().getString());
+    }
+
+    @EventHandler
+    private void onPacketReceive(PacketEvent.Receive event) {
+        if (!(event.packet instanceof EntityDamageS2CPacket packet)) return;
+        if (mc.player == null || packet.entityId() != mc.player.getId()) return;
+
+        String type;
+        try {
+            type = packet.sourceType().value().msgId();
+        } catch (Exception e) {
+            type = "unknown";
+        }
+        unstuck.noteHurt(type);
     }
 
     //--- deciding ------------------------------------------------------------------------------------------------
@@ -1160,8 +1502,15 @@ public class TrailFollower extends Module {
             returnGoal = null;
             returnArea.clear();
             investigateInitialGoalReached = false;
+            stuckGoal = null;
             return;
         }
+
+        //where the stuck handling sent an account stuck in the air is flown to the end, whatever the mode
+        if (holdStuckGoal()) return;
+
+        //the soft stuck only means something to the trail modes, which follow afresh after it
+        if (status == Status.Stuck && !followsTrail(mode)) status = Status.Following;
 
         switch (mode) {
             case Stay -> {
@@ -1179,6 +1528,39 @@ public class TrailFollower extends Module {
         }
 
         if (goal == null && status != Status.Lost) wantFlight = false;
+    }
+
+    //the goal TrailUnstuck sent an account stuck in the air to -- midair-stuck-blocks along the
+    //travel direction -- held over the mode's own decisions until reached or no nearer
+    ChunkPos stuckGoal = null;
+
+    /** TrailUnstuck: an account stuck in the air is sent here, as a backtrack, and the flight asked for afresh. */
+    void sendToStuckGoal(ChunkPos away) {
+        goal = away;
+        stuckGoal = away;
+        if (followsTrail(currentMode())) status = Status.Backtracking;
+        resetBacktrackWatch();
+        elytraGoal = null;
+        wantFlight = true;
+        leaveFlightAlone = false;
+    }
+
+    /** True while the stuck goal is still being flown to; reached, given up or replaced, it is let go. */
+    private boolean holdStuckGoal() {
+        if (stuckGoal == null) return false;
+
+        boolean done = !stuckGoal.equals(goal) || reached(stuckGoal, reachedChunks());
+        boolean stalled = !done && backtrackStalled();
+        if (!done && !stalled) return true;
+
+        if (stalled) chat.important("[TrailFollower] got no nearer to " + stuckGoal + " in " + backtrackTimeoutSeconds.get() + "s -- deciding afresh");
+        else chat.debug("[TrailFollower] done with the stuck goal " + stuckGoal);
+
+        if (stuckGoal.equals(goal)) goal = null;
+        stuckGoal = null;
+        if (status == Status.Backtracking) status = Status.Following;
+        resetBacktrackWatch();
+        return false;
     }
 
     private boolean playerGoalAnnounced = false;
@@ -1252,6 +1634,11 @@ public class TrailFollower extends Module {
             case Investigating -> investigating(mode);
             case ExploreArea -> exploring(mode);
             case Lost -> lost(mode);
+            case Stuck -> {
+                //the soft stuck: whatever was going on is put down, and the trail followed afresh
+                status = Status.Following;
+                following(mode);
+            }
         }
     }
 
@@ -1433,7 +1820,7 @@ public class TrailFollower extends Module {
      * account found nothing, it only failed to look) and taken off, and the next decision comes at
      * once. False when the goal is no checkout spot.
      */
-    private boolean giveUpCheckoutSpot(String why) {
+    boolean giveUpCheckoutSpot(String why) {
         if (status != Status.ExploreArea || !isCheckoutSpot(goal)) return false;
 
         chat.important("[TrailFollower] " + why + " to " + goal + " -- marking it suspicious and moving on");
@@ -1443,7 +1830,7 @@ public class TrailFollower extends Module {
         chunkData().putCheckoutCandidate(goal, -1);
 
         goal = null;
-        resetStuckWatch();
+        unstuck.checkoutGivenUp();
         intervalCounter = scanInterval.get();
         return true;
     }
@@ -1486,6 +1873,12 @@ public class TrailFollower extends Module {
 
         double averageRadius = useCloseGoalAveraging.get() ? closeGoalAverageRadius.get() * 16.0 : 0;
         return trails().closeGoal(headingYaw(), sourceOf(mode), 0, followRange(), followSkip(), averageRadius);
+    }
+
+    /** TrailUnstuck: the trail goal a stuck walk heads for -- the one best in line within follow range -- or null outside the trail modes. */
+    ChunkPos closeTrailGoal() {
+        FollowMode mode = currentMode();
+        return followsTrail(mode) ? closeGoal(mode) : null;
     }
 
     /** With nothing in follow range: the nearest goal within max-backtrack-range, or for Area the one nearest the centre. */
@@ -1862,7 +2255,7 @@ public class TrailFollower extends Module {
     private double backtrackBestDistance = Double.MAX_VALUE;
     private int backtrackNoProgressTicks = 0;
 
-    private void resetBacktrackWatch() {
+    void resetBacktrackWatch() {
         backtrackBestDistance = Double.MAX_VALUE;
         backtrackNoProgressTicks = 0;
     }
@@ -1971,11 +2364,15 @@ public class TrailFollower extends Module {
 
     //--- flying ------------------------------------------------------------------------------------------------
 
-    //what Baritone's elytra process was last sent to and when; the last jump and the last try to open the elytra
-    private ChunkPos elytraGoal = null;
+    //what Baritone's elytra process was last sent to and when; the last jump and the last try to open
+    //the elytra; whether a flight Baritone could not plan is held off until the account has landed;
+    //and whether the account glided last tick (package-private for TrailUnstuck)
+    ChunkPos elytraGoal = null;
     private int elytraAskedAt = Integer.MIN_VALUE / 2;
-    private int lastJumpAt = Integer.MIN_VALUE / 2;
+    int lastJumpAt = Integer.MIN_VALUE / 2;
     private int lastOpenAt = Integer.MIN_VALUE / 2;
+    boolean elytraHeldTillLanded = false;
+    private boolean wasGliding = false;
 
     /** Every tick: the flight kept going towards the goal, or stopped. */
     private void fly() {
@@ -1986,16 +2383,16 @@ public class TrailFollower extends Module {
             return;
         }
 
+        if (mc.player.isOnGround()) elytraHeldTillLanded = false;
+
         if (inNether()) {
             AddonElytraFly efly = efly();
             if (efly != null && efly.isActive()) efly.toggle();
 
             boolean idle = !Pathing.elytraActive() && tickCounter - elytraAskedAt > ELYTRA_RESTART_TICKS;
-            if (!goal.equals(elytraGoal) || idle) {
+            if ((!goal.equals(elytraGoal) || idle) && !elytraHeldTillLanded) {
                 if (idle && goal.equals(elytraGoal)) chat.debug("[TrailFollower] Baritone's elytra flight stopped -- asking again for " + goal);
-                elytraGoal = goal;
-                elytraAskedAt = tickCounter;
-                Pathing.elytraTo(goal.getCenterX(), goal.getCenterZ());
+                requestElytraFlight(goal);
             }
 
             takeOff();
@@ -2010,10 +2407,35 @@ public class TrailFollower extends Module {
         mc.player.setYaw(yaw);
 
         AddonElytraFly efly = efly();
+
+        //Pitch40 takes off by itself; the old hunt's refusals hold it off on the ground -- no room
+        //overhead, or a step off a ledge under way -- and work round them
+        boolean gliding = mc.player.isGliding();
+        if (gliding) {
+            if (!wasGliding) unstuck.jumped();   //the glide's start is judged like a jump
+            unstuck.flying();
+        } else if (mc.player.isOnGround()) {
+            if (!unstuck.mayTakeOffOverworld()) {
+                if (efly != null && efly.isActive()) efly.toggle();
+                wasGliding = false;
+                return;
+            }
+        } else {
+            unstuck.steppedOffLedge();
+        }
+        wasGliding = gliding;
+
         if (efly != null) efly.flyPitch40();
     }
 
-    private void stopFlying() {
+    /** Baritone's elytra process sent to the goal, and when, so it is not asked again while it works on it. */
+    void requestElytraFlight(ChunkPos to) {
+        elytraGoal = to;
+        elytraAskedAt = tickCounter;
+        Pathing.elytraTo(to.getCenterX(), to.getCenterZ());
+    }
+
+    void stopFlying() {
         AddonElytraFly efly = efly();
         if (efly != null && efly.isActive()) efly.toggle();
 
@@ -2023,19 +2445,28 @@ public class TrailFollower extends Module {
 
     /**
      * The takeoff for Baritone's elytra, which only flies once the account glides: a jump off the
-     * ground where there is room overhead, and the elytra opened on the way down, level.
+     * ground, and the elytra opened on the way down, level. Before each jump the old hunt's refusals
+     * are asked (TrailUnstuck.mayJump): no room overhead, an enclosure, Baritone's line out of sight,
+     * walls all round -- and the thing that might make the takeoff possible is done instead. A step off
+     * a ledge counts as the jump once the account is falling.
      */
     private void takeOff() {
-        if (mc.player.isGliding()) return;
+        if (mc.player.isGliding()) {
+            unstuck.flying();
+            return;
+        }
 
         if (mc.player.isOnGround()) {
-            if (!roomOverhead()) return;   //the stuck watch walks it somewhere with room
+            if (!unstuck.mayJump()) return;
             if (tickCounter - lastJumpAt >= JUMP_RETRY_TICKS) {
                 lastJumpAt = tickCounter;
                 mc.player.jump();
+                unstuck.jumped();
             }
             return;
         }
+
+        if (unstuck.steppedOffLedge()) lastJumpAt = tickCounter;
 
         if (tickCounter - lastJumpAt > OPEN_WINDOW_TICKS) return;
         if (mc.player.getVelocity().y >= 0 || tickCounter - lastOpenAt < OPEN_RETRY_TICKS) return;
@@ -2046,105 +2477,8 @@ public class TrailFollower extends Module {
         mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
     }
 
-    private boolean roomOverhead() {
-        BlockPos head = mc.player.getBlockPos().up();
-        for (int i = 1; i <= TAKEOFF_HEADROOM; i++) {
-            BlockPos above = head.up(i);
-            if (!mc.world.getBlockState(above).getCollisionShape(mc.world, above).isEmpty()) return false;
-        }
-        return true;
-    }
-
     private boolean wearingElytra() {
         return mc.player.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA);
-    }
-
-    //--- stuck ---------------------------------------------------------------------------------------------------
-
-    //where the account stood when the current stuck period began and how long it has run; the
-    //unstuck walk under way (ticks left), whether it has had its one extension, and how many walks
-    //in a row have not been followed by a flight that got anywhere
-    private Vec3d stuckCheckPos = null;
-    private int stuckCheckTicks = 0;
-    private int unstuckWalkTicks = 0;
-    private boolean unstuckWalkExtended = false;
-    private int stuckWalks = 0;
-
-    private void resetStuckWatch() {
-        stuckCheckPos = null;
-        stuckCheckTicks = 0;
-    }
-
-    /** Every tick while the account should be flying: stuck-distance in stuck-seconds, or an unstuck walk. */
-    private void watchStuck() {
-        if (leaveFlightAlone || !wantFlight || goal == null) {
-            resetStuckWatch();
-            return;
-        }
-
-        Vec3d here = mc.player.getEntityPos();
-        if (stuckCheckPos == null) {
-            stuckCheckPos = here;
-            stuckCheckTicks = 0;
-            return;
-        }
-
-        if (++stuckCheckTicks < stuckSeconds.get() * 20) return;
-
-        double moved = Math.hypot(here.x - stuckCheckPos.x, here.z - stuckCheckPos.z);
-        stuckCheckPos = here;
-        stuckCheckTicks = 0;
-
-        if (moved >= stuckDistance.get()) {
-            stuckWalks = 0;
-            return;
-        }
-
-        //a checkout spot the flight cannot get to is not worth walking to: marked and passed over
-        if (giveUpCheckoutSpot("stuck on the way")) return;
-
-        startUnstuckWalk(moved);
-    }
-
-    private void startUnstuckWalk(double moved) {
-        stuckWalks++;
-
-        if (stuckWalksToLogOff.get() > 0 && stuckWalks > stuckWalksToLogOff.get()) {
-            disconnect("stuck: " + stuckWalksToLogOff.get() + " unstuck walks in a row got the flight nowhere");
-            return;
-        }
-
-        chat.important("[TrailFollower] stuck: " + Math.round(moved) + " blocks in " + stuckSeconds.get() + "s -- walking towards " + goal
-            + " for " + unstuckWalkSeconds.get() + "s (" + stuckWalks + (stuckWalksToLogOff.get() > 0 ? " of " + stuckWalksToLogOff.get() : "") + ")");
-
-        stopFlying();
-        mc.player.stopGliding();
-        releaseMovementKeys();
-
-        unstuckWalkTicks = unstuckWalkSeconds.get() * 20;
-        unstuckWalkExtended = false;
-        Pathing.pathTo(new Pathing.XZ(goal.getCenterX(), goal.getCenterZ()));
-    }
-
-    private void tickUnstuckWalk() {
-        //the walk's goal goes away with the flight: whatever the decision says next is walked to
-        if (goal != null && !Pathing.busy()) Pathing.pathTo(new Pathing.XZ(goal.getCenterX(), goal.getCenterZ()));
-
-        if (--unstuckWalkTicks > 0) return;
-
-        //still under a ceiling: the walk is what gets the account out, so it goes on, once
-        if (!roomOverhead() && !unstuckWalkExtended) {
-            unstuckWalkExtended = true;
-            unstuckWalkTicks = unstuckWalkSeconds.get() * 20;
-            chat.debug("[TrailFollower] still under a ceiling -- walking on");
-            return;
-        }
-
-        Pathing.cancel();
-        resetStuckWatch();
-        elytraGoal = null;
-        intervalCounter = scanInterval.get();   //a decision on the next tick, and the flight after it
-        chat.debug("[TrailFollower] unstuck walk over -- taking off again");
     }
 
     //--- landing for an elytra swap ------------------------------------------------------------------------------
@@ -2284,7 +2618,7 @@ public class TrailFollower extends Module {
 
     //--- kill aura ------------------------------------------------------------------------------------------------
 
-    private boolean fighting = false;
+    boolean fighting = false;
     private int portalTicks = 0;
     private float lastHealth = -1;
     private int lastHurtAt = Integer.MIN_VALUE / 2;
@@ -2331,13 +2665,13 @@ public class TrailFollower extends Module {
         if (!stayOnWhenDisconnected.get() && isActive()) toggle();
     }
 
-    private void releaseMovementKeys() {
+    void releaseMovementKeys() {
         setPressed(mc.options.forwardKey, false);
         setPressed(mc.options.jumpKey, false);
         setPressed(mc.options.sprintKey, false);
     }
 
-    private static void setPressed(KeyBinding key, boolean pressed) {
+    static void setPressed(KeyBinding key, boolean pressed) {
         key.setPressed(pressed);
         Input.setKeyState(key, pressed);
     }
