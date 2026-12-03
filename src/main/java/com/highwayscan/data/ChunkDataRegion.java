@@ -73,6 +73,9 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> floorItems;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedTrailCenters;
+    //the trails too narrow for trailCenters: see ThinTrail
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> thinTrailCenters;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedThinTrailCenters;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters1d12;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScanned1d12TrailCenters;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> packetSusAreaCenters;
@@ -88,6 +91,9 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> checkoutCandidates;
     //1 on the ground this account has been over itself -- see ChunkDataManager.recordOwnTrail
     public ConcurrentHashMap<ChunkPosSerializable, Integer> ownTrail;
+    //nether only: 1 where a chunk of the ground this one stands for has been seen in the overworld --
+    //see ChunkDataManager.markSeenInOverworld
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> seenInOverworld;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> susLvl;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> indicatorWeights;
 

@@ -2,6 +2,7 @@ package com.highwayscan.modules;
 
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
+import com.highwayscan.data.SusLevels;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.ChunkLoading;
 import com.highwayscan.utils.Reactions;
@@ -600,6 +601,9 @@ public class PortalSkipDetector extends Module {
 
         ChunkPos spot = where != null ? where : (mc.player != null ? mc.player.getChunkPos() : null);
 
+        //ground seen in the overworld is no suspicious spot any more, whatever fires at it
+        if (spot != null && chunkData().dismissed(spot)) return;
+
         int weight = weight(indicator);
         if (spot != null && weight > 0 && indicator.weighing == Weighing.OnFire) addIndicatorWeight(spot, weight, indicator.id);
         if (reaction == Reaction.WeightOnly) return;
@@ -644,10 +648,11 @@ public class PortalSkipDetector extends Module {
      * Writes a chunk's suspicion level. Reported, the level indicators react to it -- not on a
      * chunk in or beside a portal for the very and extreme levels: a portal is somebody having been
      * here already, which explains everything a high level is built from -- and the rings around it
-     * are asked whether this level closed one.
+     * are asked whether this level closed one. A chunk seen in the overworld gets no level.
      */
     public void putSusLvl(ChunkPos chunkPos, double val, boolean report) {
         ChunkDataManager chunkData = chunkData();
+        if (chunkData.dismissed(chunkPos)) return;
         chunkData.putSusLvlValue(chunkPos, val);
 
         //a mark rather than a measurement: it counts towards the rings but answers for nothing
@@ -747,6 +752,12 @@ public class PortalSkipDetector extends Module {
         if (own > highSusLvlThresh.get()) return true;
 
         return mayCountRings && own + surroundingWeight(chunkPos, false) > highSusLvlThresh.get();
+    }
+
+    /** The two rings with their weights, for reading levels straight off a region: the radar, and the skip modes. */
+    public SusLevels ringsOver(double threshold) {
+        return new SusLevels(threshold, surroundedRadius.get(), surroundedDiamond.get(), surroundedWeight.get(),
+            surroundedRadius2.get(), surroundedDiamond2.get(), surroundedWeight2.get());
     }
 
     /** What the suspicion around a chunk adds to its own level: each closed ring its weight. */

@@ -1,6 +1,7 @@
 package com.highwayscan.modules;
 
 import com.highwayscan.HighwayScanAddon;
+import com.highwayscan.data.ThinTrail;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Reactions;
 import meteordevelopment.meteorclient.settings.BoolSetting;
@@ -41,7 +42,9 @@ public class AreaAnalysis extends Module {
 
     //scan geometry: how the scans are shaped, not knobs
     private static final double MOB_DENSITY_RADIUS = 3;
-    private static final double TRAIL_CENTER_RADIUS = 2;
+    public static final double TRAIL_CENTER_RADIUS = 2;
+    /** A thin trail centre is a chunk with its four neighbours: the diamond of this radius. */
+    public static final int THIN_TRAIL_RADIUS = 1;
     private static final double PACKET_AREA_RADIUS = 2.999;
     private static final double FLOW_AREA_RADIUS_2 = 6;
     private static final int FLOW_SIMULATION_RADIUS = 6;
@@ -76,6 +79,15 @@ public class AreaAnalysis extends Module {
     private final Setting<Integer> trailCenterConsiderationRadius = sgAreas.add(new IntSetting.Builder()
         .name("trail-center-consideration-radius")
         .description("Distance to choose chunks to scan around for trail centers.")
+        .defaultValue(8)
+        .min(0)
+        .sliderMax(15)
+        .build()
+    );
+
+    private final Setting<Integer> thinTrailCenterConsiderationRadius = sgAreas.add(new IntSetting.Builder()
+        .name("trail-center-thin-consideration-radius")
+        .description("Distance to choose chunks to scan around for thin trail centers: the middles of trails three or four chunks wide. Nether only.")
         .defaultValue(8)
         .min(0)
         .sliderMax(15)
@@ -307,6 +319,11 @@ public class AreaAnalysis extends Module {
 
         if (PlayerUtils.getDimension() != Dimension.Nether) return;
 
+        scanArea(playerPos, thinTrailCenterConsiderationRadius.get(), (scanPos, x, z, d) -> {
+            if (!chunkData.getHasScannedThinTrailCenter(scanPos)) searchThinTrailCenters(scanPos);
+            return Verdict.CONTINUE;
+        });
+
         //packet areas before the flow scan, which reads the packet area centre it writes
         scanArea(playerPos, areaConsiderationRadiusPacket.get(), (scanPos, x, z, d) -> {
             if (!chunkData.getHasScannedPacketSusArea(scanPos)) searchSusAreasPacket(scanPos);
@@ -479,6 +496,21 @@ public class AreaAnalysis extends Module {
                 }
             }
         }
+    }
+
+    private void searchThinTrailCenters(ChunkPos chunkPos) {
+        ChunkDataManager chunkData = chunkData();
+
+        ThinTrail.Verdict verdict = ThinTrail.centerAt((x, z) -> {
+            ChunkPos pos = new ChunkPos(x, z);
+            if (chunkData.getTerrainAge(pos) == -1) return ThinTrail.UNKNOWN;
+            return chunkData.getOldChunk(pos) == 1 ? ThinTrail.OLD : ThinTrail.NOT_OLD;
+        }, chunkPos.x, chunkPos.z, THIN_TRAIL_RADIUS);
+
+        if (verdict == ThinTrail.Verdict.UNCERTAIN) return;
+
+        chunkData.putHasScannedThinTrailCenter(chunkPos, true);
+        if (verdict == ThinTrail.Verdict.CENTER) chunkData.putThinTrailCenter(chunkPos, 1);
     }
 
     private void search1d12TrailCenters(ChunkPos chunkPos) {

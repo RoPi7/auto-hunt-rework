@@ -398,6 +398,8 @@ public class ChunkAnalysis extends Module {
         ChunkPos chunkPos = event.chunk().getPos();
         Dimension dimension = PlayerUtils.getDimension();
 
+        if (dimension == Dimension.Overworld) chunkData().markSeenInOverworld(chunkPos);
+
         if (dimension == Dimension.Overworld || dimension == Dimension.Nether) {
             try {
                 boolean seen = chunkData().seen(chunkPos);

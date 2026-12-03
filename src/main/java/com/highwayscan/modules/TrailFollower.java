@@ -2,6 +2,7 @@ package com.highwayscan.modules;
 
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.CheckoutRoute;
+import com.highwayscan.data.SkipRoute;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
@@ -66,6 +67,9 @@ import java.util.function.Predicate;
  * at a random heading until there is something to follow again. A goal passed behind the account is
  * investigated: flown to and followed goal by goal, then back to where the account turned aside.
  *
+ * Skip and SkipNew fly the overworld over what the nether data says is worth a look, along a planned
+ * route: see SkipFlight.
+ *
  * Beside the trail modes: PlayerGoal (a fixed goal), Area (the recent trail's goals nearest a
  * centre), Spiral and Grid (patterns round a centre), Line (a line from the settings), Passive and
  * Stay. The website's goal, set through the remote foundation, takes over from every mode.
@@ -82,6 +86,7 @@ public class TrailFollower extends Module {
     public final SettingGroup sgFollowing = settings.createGroup("Following");
     public final SettingGroup sgInvestigate = settings.createGroup("Investigate");
     public final SettingGroup sgExploreAreas = settings.createGroup("Explore areas");
+    public final SettingGroup sgSkip = settings.createGroup("Skip");
     public final SettingGroup sgArea = settings.createGroup("Player goal, area, spiral, grid");
     public final SettingGroup sgLine = settings.createGroup("Line");
     public final SettingGroup sgStuck = settings.createGroup("Stuck handling");
@@ -111,6 +116,11 @@ public class TrailFollower extends Module {
     private static final int LOST_TRAVEL_DISTANCE = 10_000;
     private static final int WORLD_EDGE = 29_000_000;
 
+    //while a skip route is being planned: the ticks between two looks whether it is there, and how far
+    //ahead, in blocks, an account in the air is sent meanwhile
+    private static final int SKIP_PLANNING_TICKS = 5;
+    private static final int SKIP_PLANNING_AHEAD = 1000;
+
     //the same goal picked this many times in the last few decisions is one the account cannot get
     //at: it is set aside
     private static final int SAME_GOAL_LIMIT = 3;
@@ -132,7 +142,7 @@ public class TrailFollower extends Module {
 
     // General
 
-    public enum FollowMode { Recent, Old, Ancient, PlayerGoal, Area, Spiral, Grid, Line, Passive, Stay }
+    public enum FollowMode { Recent, Old, Ancient, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
 
     public enum LostBehaviour { LogOff, Stay, PickRandom }
 
@@ -143,14 +153,14 @@ public class TrailFollower extends Module {
 
     public final Setting<FollowMode> netherFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
         .name("nether-follow-mode")
-        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand.")
+        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail.")
         .defaultValue(FollowMode.Recent)
         .build()
     );
 
     public final Setting<FollowMode> overworldFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
         .name("overworld-follow-mode")
-        .description("What to follow in the overworld and the end; the same choices as nether-follow-mode.")
+        .description("What to follow in the overworld and the end; the same choices as nether-follow-mode, and the two skip modes, which fly the overworld over what the nether data holds and has not been seen here yet. SkipNew: the suspicious spots, checkout spots and trail centres chosen in the Skip group. Skip: the middles of 1.12 areas. In the end both follow the recent trail.")
         .defaultValue(FollowMode.Recent)
         .build()
     );
@@ -384,6 +394,87 @@ public class TrailFollower extends Module {
     );
 
     // Player goal, area, spiral, grid
+
+    // Skip
+
+    private Setting<Boolean> clusterSetting(String name, String what, boolean on) {
+        return sgSkip.add(new BoolSetting.Builder()
+            .name("cluster-" + name)
+            .description("SkipNew: cluster and fly over " + what + ". Off, they are no goals of their own, but still count as ground on the way by their weight.")
+            .defaultValue(on)
+            .build()
+        );
+    }
+
+    private Setting<Double> weightSetting(String name, String what, double weight) {
+        return sgSkip.add(new DoubleSetting.Builder()
+            .name("weight-" + name)
+            .description("What flying over " + what + " costs on the way from one cluster to the next, per nether chunk. Extremely and very suspicious spots cost 1, the least there is; the way that costs least altogether is flown.")
+            .defaultValue(weight)
+            .min(1)
+            .sliderRange(1, 20)
+            .build()
+        );
+    }
+
+    public final Setting<Boolean> clusterVeryHighSus = clusterSetting("very-high-sus", "the extremely and very suspicious spots (over portal-skip-detector's very high threshold)", true);
+    public final Setting<Boolean> clusterHighSus = clusterSetting("high-sus", "the spots over high-sus-level", true);
+    public final Setting<Boolean> clusterNormalSus = clusterSetting("normal-sus", "the spots over normal-sus-level, the yellow ones on the chunk radar", false);
+    public final Setting<Boolean> clusterCheckouts = clusterSetting("checkout-spots", "the checkout spots area-analysis marked", true);
+    public final Setting<Boolean> clusterTrailCenters = clusterSetting("trail-centers", "the middles of trails five chunks wide and more", false);
+    public final Setting<Boolean> clusterThinTrailCenters = clusterSetting("thin-trail-centers", "the middles of trails three chunks wide and more", false);
+
+    public final Setting<Double> weightHighSus = weightSetting("high-sus", "a spot over high-sus-level", 1.2);
+    public final Setting<Double> weightNormalSus = weightSetting("normal-sus", "a spot over normal-sus-level", 1.5);
+    public final Setting<Double> weightCheckouts = weightSetting("checkout-spots", "a checkout spot", 1.5);
+    public final Setting<Double> weightTrailCenters = weightSetting("trail-centers", "the middle of a trail (in Skip, of a 1.12 trail)", 2);
+    public final Setting<Double> weightThinTrailCenters = weightSetting("thin-trail-centers", "the middle of a thin trail", 3);
+    public final Setting<Double> weightGap = weightSetting("gap", "ground that holds none of these, or has been seen in the overworld already,", 5);
+
+    public final Setting<Double> skipHighSusLvl = sgSkip.add(new DoubleSetting.Builder()
+        .name("high-sus-level")
+        .description("The suspicion level a spot has to be over to count as high here, the rings round it counted in. The default is the chunk radar's mediumSusThreshold.")
+        .defaultValue(68)
+        .min(0)
+        .sliderMax(150)
+        .build()
+    );
+
+    public final Setting<Double> skipNormalSusLvl = sgSkip.add(new DoubleSetting.Builder()
+        .name("normal-sus-level")
+        .description("The suspicion level a spot has to be over to count as normal here. The default is the chunk radar's somewhatSusThreshold, which colours the yellow ones.")
+        .defaultValue(2)
+        .min(0)
+        .sliderMax(100)
+        .build()
+    );
+
+    public final Setting<Integer> skipClusterGap = sgSkip.add(new IntSetting.Builder()
+        .name("skip-cluster-gap")
+        .description("How far apart two spots may be, in nether chunks, and still be one cluster. A cluster is flown over whole before the next one.")
+        .defaultValue(3)
+        .min(1)
+        .sliderRange(1, 12)
+        .build()
+    );
+
+    public final Setting<Integer> skipPathGap = sgSkip.add(new IntSetting.Builder()
+        .name("skip-path-gap")
+        .description("How far beside a stop of the route, in nether chunks (eight overworld chunks each), a spot counts as covered by it. Keep it inside the render distance; 0 stops at every spot.")
+        .defaultValue(1)
+        .min(0)
+        .sliderMax(4)
+        .build()
+    );
+
+    public final Setting<Integer> skipRange = sgSkip.add(new IntSetting.Builder()
+        .name("skip-range")
+        .description("How far around the account, in nether chunks, clusters are looked for and the ways to them planned. 128 is 16384 blocks of overworld. With nothing left in range, lost-behaviour decides.")
+        .defaultValue(128)
+        .range(16, 256)
+        .sliderRange(16, 256)
+        .build()
+    );
 
     // Explore areas
 
@@ -975,6 +1066,9 @@ public class TrailFollower extends Module {
     //the old hunt's stuck handling, which this drives
     private final TrailUnstuck unstuck = new TrailUnstuck(this, chat);
 
+    //the skip modes' route -- the radar draws it
+    public final SkipFlight skip = new SkipFlight(this, chat);
+
     /** This module's chat switches, for the helpers that speak while it is on. */
     public ChatLog chatLog() {
         return chat;
@@ -1024,9 +1118,14 @@ public class TrailFollower extends Module {
 
     //--- the mode and the travel direction --------------------------------------------------------------
 
-    /** The follow mode of the dimension the account is in. */
+    /** The follow mode of the dimension the account is in. The skip modes are the overworld's alone: elsewhere they are Recent. */
     public FollowMode currentMode() {
-        return inNether() ? netherFollowMode.get() : overworldFollowMode.get();
+        FollowMode mode = inNether() ? netherFollowMode.get() : overworldFollowMode.get();
+        return isSkip(mode) && PlayerUtils.getDimension() != Dimension.Overworld ? FollowMode.Recent : mode;
+    }
+
+    public static boolean isSkip(FollowMode mode) {
+        return mode == FollowMode.Skip || mode == FollowMode.SkipNew;
     }
 
     private static TrailGoals.Source sourceOf(FollowMode mode) {
@@ -1171,6 +1270,8 @@ public class TrailFollower extends Module {
         setAside.clear();
         lastGoals.clear();
         route.clear();
+        skip.reset();
+        skipDriving = false;
         checkoutTries.clear();
         travelBearings.clear();
         lastBearingGoal = null;
@@ -1434,6 +1535,8 @@ public class TrailFollower extends Module {
         //a decision can log off
         if (!isActive() || mc.player == null || mc.world == null) return;
 
+        if (skipDriving) advanceSkip();
+
         //the walk the stuck check or a refused takeoff asked for
         if (unstuck.startWalkingNextTick) unstuck.startRequestedWalk();
 
@@ -1488,6 +1591,7 @@ public class TrailFollower extends Module {
         intervalCounter = 0;
         wantFlight = true;
         leaveFlightAlone = false;
+        skipDriving = false;
 
         FollowMode mode = currentMode();
 
@@ -1524,6 +1628,7 @@ public class TrailFollower extends Module {
             case PlayerGoal -> decidePlayerGoal();
             case Spiral, Grid -> decidePattern(mode);
             case Line -> goal = nextLineChunkAhead();
+            case Skip, SkipNew -> decideSkip(mode);
             default -> decideTrail(mode);
         }
 
@@ -1538,6 +1643,7 @@ public class TrailFollower extends Module {
     void sendToStuckGoal(ChunkPos away) {
         goal = away;
         stuckGoal = away;
+        skipDriving = false;
         if (followsTrail(currentMode())) status = Status.Backtracking;
         resetBacktrackWatch();
         elytraGoal = null;
@@ -1561,6 +1667,72 @@ public class TrailFollower extends Module {
         if (status == Status.Backtracking) status = Status.Following;
         resetBacktrackWatch();
         return false;
+    }
+
+    //--- the skip modes --------------------------------------------------------------------------------------
+
+    //whether the goal is a step of the skip route, which moves on between the decisions
+    private boolean skipDriving = false;
+
+    private void decideSkip(FollowMode mode) {
+        //whatever a trail mode had going before the mode was changed
+        if (status != Status.Lost) status = Status.Following;
+        returnGoal = null;
+        returnArea.clear();
+
+        if (!skip.route.finished() && SkipFlight.middleChunk(skip.route.current()).equals(goal) && backtrackStalled()) {
+            chat.important("[TrailFollower] got no nearer to " + goal + " on the skip route in " + backtrackTimeoutSeconds.get() + "s -- leaving that spot out");
+            skip.giveUpStep();
+            resetBacktrackWatch();
+        }
+
+        switch (skip.decide(mode)) {
+            case Flying -> {
+                if (status == Status.Lost) chat.important("[TrailFollower] something to skip to again");
+                status = Status.Following;
+                pickedRandomDirection = false;
+                skipDriving = true;
+                advanceSkip();
+            }
+            case Planning -> {
+                //a moment's work once the nether data is in, so it is asked after again soon; an account
+                //in the air keeps going the way it was, one on the ground waits
+                goal = mc.player.isGliding() ? chunkAhead(mc.player.getYaw(), SKIP_PLANNING_AHEAD) : null;
+                intervalCounter = Math.max(0, scanInterval.get() - SKIP_PLANNING_TICKS);
+            }
+            case NothingLeft -> {
+                status = Status.Lost;
+                switch (lostBehaviour.get()) {
+                    case LogOff -> disconnect("lost: nothing left to skip to within " + skipRange.get() * SkipRoute.CELL_BLOCKS + " blocks");
+                    case Stay -> {
+                        goal = null;
+                        wantFlight = false;
+                    }
+                    case PickRandom -> travelLostDirection("there is something to skip to in range");
+                }
+            }
+        }
+    }
+
+    /** Every tick of a skip flight: on to the next step as soon as one is done, not only with the next decision. */
+    private void advanceSkip() {
+        ChunkPos next = skip.advance();
+        if (next == null) {
+            //the end of the route: decided on with the next tick, rather than an interval later -- unless
+            //a walk is holding the decisions off
+            if (intervalCounter >= 0) intervalCounter = scanInterval.get();
+            return;
+        }
+        if (next.equals(goal)) return;
+
+        goal = next;
+        resetBacktrackWatch();
+    }
+
+    private ChunkPos chunkAhead(float yaw, int blocks) {
+        double x = mc.player.getX() - Math.sin(Math.toRadians(yaw)) * blocks;
+        double z = mc.player.getZ() + Math.cos(Math.toRadians(yaw)) * blocks;
+        return new ChunkPos(BlockPos.ofFloored(x, 0, z));
     }
 
     private boolean playerGoalAnnounced = false;
@@ -2014,16 +2186,16 @@ public class TrailFollower extends Module {
                 goal = null;
                 wantFlight = false;
             }
-            case PickRandom -> travelLostDirection();
+            case PickRandom -> travelLostDirection(lostGoalsToFollow.get() + " goals are within follow range");
         }
     }
 
     /** PickRandom: a heading picked once per lost run, and a goal far down it, inside the world. */
-    private void travelLostDirection() {
+    private void travelLostDirection(String until) {
         if (!pickedRandomDirection) {
             pickedRandomDirection = true;
             lostYaw = (float) (Math.random() * 360.0 - 180.0);
-            chat.important("[TrailFollower] lost: heading off at yaw " + Math.round(lostYaw) + " until " + lostGoalsToFollow.get() + " goals are within follow range");
+            chat.important("[TrailFollower] lost: heading off at yaw " + Math.round(lostYaw) + " until " + until);
         }
 
         double dx = -Math.sin(Math.toRadians(lostYaw));
@@ -2403,8 +2575,11 @@ public class TrailFollower extends Module {
         if (Pathing.elytraActive()) Pathing.cancel();
         elytraGoal = null;
 
-        float yaw = (float) TrailGoals.yawTowards(goal.getCenterX() - mc.player.getX(), goal.getCenterZ() - mc.player.getZ());
-        mc.player.setYaw(yaw);
+        //on a skip route along its line, not just at its next step: what the radar draws is what is flown
+        double[] aim = skipDriving ? skip.aim() : null;
+        double aimX = aim == null ? goal.getCenterX() : aim[0];
+        double aimZ = aim == null ? goal.getCenterZ() : aim[1];
+        mc.player.setYaw((float) TrailGoals.yawTowards(aimX - mc.player.getX(), aimZ - mc.player.getZ()));
 
         AddonElytraFly efly = efly();
 
@@ -2680,6 +2855,7 @@ public class TrailFollower extends Module {
     public String getInfoString() {
         if (mc.world == null) return "";
         FollowMode mode = currentMode();
+        if (isSkip(mode)) return mode + " " + (status == Status.Lost ? "Lost" : skip.route.remaining());
         return followsTrail(mode) ? mode + " " + status : mode.toString();
     }
 }

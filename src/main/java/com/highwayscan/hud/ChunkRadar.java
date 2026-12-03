@@ -4,6 +4,9 @@ import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.ChunkDataRegion;
 import com.highwayscan.data.ChunkPosSerializable;
 import com.highwayscan.data.RegionPos;
+import com.highwayscan.data.SkipPlanner;
+import com.highwayscan.data.SkipRoute;
+import com.highwayscan.data.SusLevels;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.HighwayScan;
 import com.highwayscan.modules.ChunkAnalysis;
@@ -11,6 +14,7 @@ import com.highwayscan.modules.ChunkDataManager;
 import com.highwayscan.modules.PortalSkipDetector;
 import meteordevelopment.meteorclient.settings.IntSetting;
 import com.highwayscan.modules.NetherHighways;
+import com.highwayscan.modules.SkipFlight;
 import com.highwayscan.modules.TrailFollower;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.ColorSetting;
@@ -345,6 +349,13 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<Boolean> renderThinTrailCenters = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-thin-trail-centers")
+        .description("Marks the middles of trails too narrow for a trail center, three or four chunks wide, in the nether.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> renderFlowAreaCenters = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-flow-area-centers")
         .description("Marks the middles of large flow-free areas.")
@@ -664,6 +675,27 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<Boolean> renderSeenInOverworld = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-seen-in-overworld")
+        .description("Marks the nether chunks whose overworld side has been seen: no suspicious spots or checkout spots any more.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderSkipSpots = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-skip-spots")
+        .description("In the overworld, while trail-follower is on a skip mode: what the nether data holds and has not been seen here yet, each nether chunk as the eight by eight chunks it stands for, in the color of its own layer. Very high covers extremely high.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderSkipRoute = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-skip-route")
+        .description("Draws the route trail-follower's skip modes are flying: a square on every stop (dimmer once done) and the line flown, from the account through the stops and the turns between them.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> renderFlowSimulationRadius = sgAnalysis.add(new BoolSetting.Builder()
         .name("renderFlowSimulationRadius")
         .description("Shades the square of area-analysis's flow simulation radius (6 chunks) around the account.")
@@ -717,6 +749,13 @@ public class ChunkRadar extends HudElement {
         .name("trail-center-color")
         .description("Color of trail centers.")
         .defaultValue(new SettingColor(115, 114, 73, 50))
+        .build()
+    );
+
+    private final Setting<SettingColor> thinTrailCenterColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("thin-trail-center-color")
+        .description("Color of thin trail centers.")
+        .defaultValue(new SettingColor(255, 170, 60, 50))
         .build()
     );
 
@@ -896,6 +935,27 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<SettingColor> seenInOverworldColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("seen-in-overworld-color")
+        .description("Color of the nether chunks seen in the overworld.")
+        .defaultValue(new SettingColor(90, 140, 255, 60))
+        .build()
+    );
+
+    private final Setting<SettingColor> skipRouteColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("skip-route-color")
+        .description("Color of the skip route's stops still to come, and of its line.")
+        .defaultValue(new SettingColor(255, 80, 220, 190))
+        .build()
+    );
+
+    private final Setting<SettingColor> skipRouteDoneColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("skip-route-color-done")
+        .description("Color of the skip route's stops that are done.")
+        .defaultValue(new SettingColor(102, 32, 88, 120))
+        .build()
+    );
+
     private final Setting<SettingColor> flowAreaColor = sgAnalysisColors.add(new ColorSetting.Builder()
         .name("flow-area-color")
         .description("Color of the flow simulation radius.")
@@ -1020,7 +1080,13 @@ public class ChunkRadar extends HudElement {
             for (ChunkPos step : follower.route.plan) pass.quad(step, follower.route.steps.getOrDefault(step, 0) > 0 ? pending : done);
         }
 
+        //the skip modes' spots lie under the chunks: they are ground not seen yet, so there is little over them
+        boolean skipping = dim == Dimension.Overworld && follower != null && follower.isActive() && TrailFollower.isSkip(follower.currentMode());
+        if (skipping && renderSkipSpots.get()) drawSkipSpots(renderer, chunkData, follower.skip, pass);
+
         for (PendingQuad q : quads.values()) renderer.quad(q.x, q.y, q.w, q.h, q.color);
+
+        if (skipping && renderSkipRoute.get()) drawSkipRoute(renderer, follower.skip.route, pass);
 
         //the line through the spots still to reach, from the account, in the order flown
         if (drawRoute) {
@@ -1091,6 +1157,69 @@ public class ChunkRadar extends HudElement {
             //(the way Meteor's own quads are): centre, then round towards the tip
             renderer.triangle(centerX, centerY, backLx, backLy, forwardX, forwardY, playerColor.get());
             renderer.triangle(centerX, centerY, forwardX, forwardY, backRx, backRy, playerColor.get());
+        }
+    }
+
+    //--- the skip modes: cells of eight by eight overworld chunks, one to each nether chunk ------------------
+
+    private static void cellQuad(HudRenderer renderer, Pass pass, SkipPlanner.Cell cell, Color color) {
+        double worldX = cell.x() * (double) SkipRoute.CELL_BLOCKS;
+        double worldZ = cell.z() * (double) SkipRoute.CELL_BLOCKS;
+        if (color.a <= 0 || !pass.visible((int) worldX, (int) worldZ)) return;
+
+        double size = SkipRoute.CELL_CHUNKS * pass.scale;
+        renderer.quad((worldX - pass.playerX) / 16 * pass.scale + pass.half + pass.originX,
+            (worldZ - pass.playerZ) / 16 * pass.scale + pass.half + pass.originY, size, size, color);
+    }
+
+    private Color skipSpotColor(SkipFlight.Kind kind) {
+        return switch (kind) {
+            case VeryHighSus -> verySusColor.get();
+            case HighSus -> mediumSusColor.get();
+            case NormalSus -> somewhatSusColor.get();
+            case Checkout -> checkoutGoalColor.get();
+            case Area1d12 -> d12SusAreaCenterColor.get();
+            case TrailCenter -> trailCenterColor.get();
+            case TrailCenter1d12 -> trailCenterColor1d12.get();
+            case ThinTrailCenter -> thinTrailCenterColor.get();
+        };
+    }
+
+    private void drawSkipSpots(HudRenderer renderer, ChunkDataManager chunkData, SkipFlight skip, Pass pass) {
+        ConcurrentHashMap<RegionPos, ChunkDataRegion> nether = chunkData.getDimensionRegionList(Dimension.Nether);
+
+        for (SkipFlight.KindCell spot : skip.cells()) {
+            SkipPlanner.Cell cell = spot.cell();
+            if (!pass.visible(cell.x() * SkipRoute.CELL_BLOCKS, cell.z() * SkipRoute.CELL_BLOCKS)) continue;
+
+            //seen since the plan was made
+            ChunkDataRegion region = nether.get(new RegionPos(RegionPos.toRegionCoord(cell.x()), RegionPos.toRegionCoord(cell.z())));
+            if (region != null && region.seenInOverworld.containsKey(new ChunkPosSerializable(cell.x(), cell.z()))) continue;
+
+            cellQuad(renderer, pass, cell, skipSpotColor(spot.kind()));
+        }
+    }
+
+    /** The steps as they are flown: the line starts at the account and goes through every one still to come, turns and stops. */
+    private void drawSkipRoute(HudRenderer renderer, SkipRoute route, Pass pass) {
+        Color pending = skipRouteColor.get();
+        Color done = skipRouteDoneColor.get();
+        int next = route.index();
+
+        for (int i = 0; i < route.steps.size(); i++) {
+            SkipPlanner.Step step = route.steps.get(i);
+            if (step.target()) cellQuad(renderer, pass, step.cell(), i < next ? done : pending);
+        }
+
+        double fromX = pass.playerX;
+        double fromZ = pass.playerZ;
+        for (int i = next; i < route.steps.size(); i++) {
+            SkipPlanner.Step step = route.steps.get(i);
+            double toX = SkipRoute.centreX(step);
+            double toZ = SkipRoute.centreZ(step);
+            lineBetweenWorldPoints(renderer, fromX, fromZ, toX, toZ, pass.originX, pass.originY, pass.half, pass.scale, pass.playerX, pass.playerZ, pending);
+            fromX = toX;
+            fromZ = toZ;
         }
     }
 
@@ -1416,6 +1545,7 @@ public class ChunkRadar extends HudElement {
         if (renderOwnTrail.get()) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
         if (renderTrailCenters1d12.get()) emitFlat(p, region, region.trailCenters1d12, v -> v == 1, true, trailCenterColor1d12.get());
         if (renderTrailCenters.get() && nether) emitFlat(p, region, region.trailCenters, v -> v == 1, true, trailCenterColor.get());
+        if (renderThinTrailCenters.get() && nether) emitFlat(p, region, region.thinTrailCenters, v -> v == 1, true, thinTrailCenterColor.get());
         //both levels of flow-free area: 1 the small pass, 2 the large one
         if (renderFlowAreaCenters.get()) emitFlat(p, region, region.flowSusAreaCenters, v -> v > 0, onNewChunks, flowAreaCenterColor.get());
         if (renderPacketAreaCenters.get()) emitFlat(p, region, region.packetSusAreaCenters, v -> v == 1, true, packetAreaCenterColor.get());
@@ -1475,6 +1605,7 @@ public class ChunkRadar extends HudElement {
         if (renderUnfinished.get()) emitFlat(p, region, region.unfinishedChunks, v -> v > 0, onNewChunks, unfinishedChunkColor.get());
 
         if (renderSusLvl.get()) {
+            SusLevels levels = susLevels();
             double mobWeight = terrainMobWeight.get();
             Color extreme = extremeSusColor.get();
             Color very = verySusColor.get();
@@ -1487,11 +1618,15 @@ public class ChunkRadar extends HudElement {
                 ChunkPosSerializable chunkPos = entry.getKey();
                 if (!p.visible(chunkPos.getStartX(), chunkPos.getStartZ())) continue;
 
+                //NaN where the chunk has been seen in the overworld: no suspicion left to show
+                double own = SusLevels.own(region, chunkPos);
+                if (Double.isNaN(own)) continue;
+
                 //the level (kept as hundredths), stretched for how spawnless the ground is, and the
                 //weight of the closed rings round it on top
                 double stretch = region.leastSpawnlessStretch.getOrDefault(chunkPos, -1);
-                double v = (entry.getValue() / 100.0) / (1 - Math.min(stretch / TERRAIN_MAX_SPAWNLESS_STRETCH, 0.99) * mobWeight)
-                    + surroundingWeight(region, chunkPos, true);
+                double v = own / (1 - Math.min(stretch / TERRAIN_MAX_SPAWNLESS_STRETCH, 0.99) * mobWeight)
+                    + levels.surroundingWeight(region, chunkPos);
 
                 Color c;
                 if (v > extremeSusThreshold.get() && !nextToAPortal(region, chunkPos)) c = extreme;
@@ -1516,7 +1651,15 @@ public class ChunkRadar extends HudElement {
             if (renderMarks.get(mark).get()) emitFlat(p, region, mark.of(region), v -> v > 0, true, markColors.get(mark).get());
         }
 
-        if (renderCheckoutGoals.get()) emitFlat(p, region, region.checkoutCandidates, v -> v == 1, true, checkoutGoalColor.get());
+        if (renderSeenInOverworld.get() && nether) emitFlat(p, region, region.seenInOverworld, v -> v == 1, true, seenInOverworldColor.get());
+
+        if (renderCheckoutGoals.get()) {
+            Color col = checkoutGoalColor.get();
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.checkoutCandidates.entrySet()) {
+                if (entry.getValue() == 1 && !region.seenInOverworld.containsKey(entry.getKey())) p.quad(entry.getKey(), col);
+            }
+        }
+
         if (renderPortals.get()) emitFlat(p, region, region.portals, v -> v > 0, true, portalColor.get());
         if (renderPhaseTrails.get()) emitFlat(p, region, region.goalsPhase, v -> v > 0, true, phaseTrailColor.get());
     }
@@ -1560,64 +1703,14 @@ public class ChunkRadar extends HudElement {
         }
     }
 
-    //--- the rings round a chunk, read off its own region so a frame never starts a region load ------------
-
-    /**
-     * What the suspicion around a chunk adds to its level: portal-skip-detector's two rings, each its
-     * weight when every chunk of it is over somewhatSusThreshold (or is with its own rings' weight,
-     * one deep), none where there is old ground in it. A ring reaching over the region's edge is not
-     * seen.
-     */
-    private double surroundingWeight(ChunkDataRegion region, ChunkPosSerializable chunkPos, boolean mayCountRings) {
+    //the rings round a chunk as this radar counts them: over its somewhatSusThreshold
+    private SusLevels susLevels() {
         PortalSkipDetector detector = PortalSkipDetector.get();
-        if (detector == null) return 0;
-
-        double weight = 0;
-        if (surroundedBySuspicion(region, chunkPos, detector.surroundedRadius.get(), detector.surroundedDiamond.get(), mayCountRings)) {
-            weight += detector.surroundedWeight.get();
-        }
-        if (surroundedBySuspicion(region, chunkPos, detector.surroundedRadius2.get(), detector.surroundedDiamond2.get(), mayCountRings)) {
-            weight += detector.surroundedWeight2.get();
-        }
-        return weight;
+        return detector == null ? new SusLevels(0, 0, false, 0, 0, false, 0) : detector.ringsOver(somewhatSusThreshold.get());
     }
 
-    private boolean surroundedBySuspicion(ChunkDataRegion region, ChunkPosSerializable chunkPos, int radius, boolean diamond, boolean mayCountRings) {
-        if (radius <= 0) return false;
-
-        boolean asked = false;
-        for (int x = -radius; x <= radius; x++) {
-            for (int z = -radius; z <= radius; z++) {
-                if (diamond && Math.abs(x) + Math.abs(z) > radius) continue;
-
-                ChunkPosSerializable around = new ChunkPosSerializable(chunkPos.x + x, chunkPos.z + z);
-                if (onPre1d19Terrain(region, around)) return false;
-                if (x == 0 && z == 0) continue;
-                if (!suspiciousForRing(region, around, mayCountRings)) return false;
-
-                asked = true;
-            }
-        }
-        return asked;
-    }
-
-    private boolean suspiciousForRing(ChunkDataRegion region, ChunkPosSerializable chunkPos, boolean mayCountRings) {
-        Integer stored = region.susLvl.get(chunkPos);
-        double own = stored == null ? 0 : stored / 100.0;
-
-        if (own > somewhatSusThreshold.get()) return true;
-        return mayCountRings && own + surroundingWeight(region, chunkPos, false) > somewhatSusThreshold.get();
-    }
-
-    //a portal in or beside the chunk, asked of the region's own map
     private boolean nextToAPortal(ChunkDataRegion region, ChunkPosSerializable chunkPos) {
-        int clearance = ChunkDataManager.PORTAL_SUS_CLEARANCE;
-        for (int x = -clearance; x <= clearance; x++) {
-            for (int z = -clearance; z <= clearance; z++) {
-                if (region.portals.getOrDefault(new ChunkPosSerializable(chunkPos.x + x, chunkPos.z + z), -1) > 0) return true;
-            }
-        }
-        return false;
+        return SusLevels.nextToAPortal(region, chunkPos, ChunkDataManager.PORTAL_SUS_CLEARANCE);
     }
 
     private void emitHuntLayers(Pass p, HighwayScan hunt) {

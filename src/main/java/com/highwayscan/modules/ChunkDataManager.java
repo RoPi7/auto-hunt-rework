@@ -214,11 +214,14 @@ public class ChunkDataManager extends Module {
 
         MeteorExecutor.execute(() -> {
             try {
-                //the server's copy first, when the remote foundation downloads regions: it holds what
-                //every account sent; this machine's file is the fallback
+                //this machine's file with the server's copy over it, when the remote foundation
+                //downloads regions: that holds what every account sent, but only the maps the web map
+                //draws -- taken by itself it would cost the file all the others at the next save
+                ChunkDataRegion loaded = loadRegion(regionPos, dimension);
                 RemoteFoundation remote = RemoteFoundation.get();
-                ChunkDataRegion loaded = remote != null ? remote.regions().download(regionPos, dimension) : null;
-                if (loaded == null) loaded = loadRegion(regionPos, dimension);
+                ChunkDataRegion downloaded = remote != null ? remote.regions().download(regionPos, dimension) : null;
+                if (loaded == null) loaded = downloaded;
+                else if (downloaded != null) loaded.mergeFrom(downloaded);
                 if (loaded == null) return;
 
                 ChunkDataRegion current = getDimensionRegionList(dimension).get(regionPos);
@@ -232,6 +235,15 @@ public class ChunkDataManager extends Module {
                 loadingRegions.remove(key);
             }
         });
+    }
+
+    /**
+     * The region, once everything on disk for it is in it; null while it is still being read, which
+     * asking for it starts.
+     */
+    public ChunkDataRegion regionIfLoaded(RegionPos regionPos, Dimension dimension) {
+        ChunkDataRegion region = accessRegion(new ChunkPos(RegionPos.toChunkCoords(regionPos.regX), RegionPos.toChunkCoords(regionPos.regZ)), dimension);
+        return loadingRegions.contains(regionKey(regionPos, dimension)) ? null : region;
     }
 
     /**
@@ -371,6 +383,8 @@ public class ChunkDataManager extends Module {
     /** Serializes a region and puts it on disk, unless it is exactly what was last written for it. */
     private boolean writeRegionFile(String key, ChunkDataRegion region, Dimension dimension) {
         if (!saveRegions.get()) return true;
+        //ground only asked about, not recorded
+        if (region.isEmpty() && !Files.exists(regionFile(region.regionPos, dimension))) return true;
 
         String json = regionToJson(region);
         if (json == null) return false;
@@ -784,6 +798,19 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.hasScannedTrailCenters, 0) == 1;
     }
 
+    //the trails too narrow for a trail centre -- see ThinTrail
+    public void putThinTrailCenter(ChunkPos chunkPos, int val) {
+        write(chunkPos, r -> r.thinTrailCenters, val);
+    }
+
+    public void putHasScannedThinTrailCenter(ChunkPos chunkPos, boolean val) {
+        write(chunkPos, r -> r.hasScannedThinTrailCenters, val ? 1 : 0);
+    }
+
+    public boolean getHasScannedThinTrailCenter(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.hasScannedThinTrailCenters, 0) == 1;
+    }
+
     public void put1d12TrailCenter(ChunkPos chunkPos, int val) {
         write(chunkPos, r -> r.trailCenters1d12, val);
     }
@@ -860,13 +887,57 @@ public class ChunkDataManager extends Module {
         write(chunkPos, r -> r.singularRecentChunks, val);
     }
 
+    //--- seen in the overworld ---
+    //
+    //One nether chunk stands for eight by eight chunks of overworld. Once any of those has been seen,
+    //whatever made the nether chunk worth a look has been looked at: it is no suspicious spot and no
+    //checkout spot any more, and never becomes one again. Asked on reading as well as on writing,
+    //since a region read from disk late brings back what was stored before the mark.
+
+    /** How many overworld chunks on a side one nether chunk stands for. */
+    public static final int OVERWORLD_CHUNKS_PER_CELL = 8;
+
+    /** The nether chunk that stands for an overworld chunk. */
+    public static ChunkPos netherChunkOf(ChunkPos overworldChunk) {
+        return new ChunkPos(Math.floorDiv(overworldChunk.x, OVERWORLD_CHUNKS_PER_CELL), Math.floorDiv(overworldChunk.z, OVERWORLD_CHUNKS_PER_CELL));
+    }
+
+    /** An overworld chunk has arrived: the nether chunk that stands for it has been seen. */
+    public void markSeenInOverworld(ChunkPos overworldChunk) {
+        ChunkPos cell = netherChunkOf(overworldChunk);
+        Integer before = accessRegion(cell, Dimension.Nether).seenInOverworld.putIfAbsent(new ChunkPosSerializable(cell), 1);
+        if (before == null) unsavedSeen.add(new RegionPos(cell));
+    }
+
+    //The sweep only looks after the dimension the account is in, so the marks' nether regions would not
+    //be written before the account leaves the server: these are, every SEEN_SAVE_INTERVAL.
+    private final Set<RegionPos> unsavedSeen = ConcurrentHashMap.newKeySet();
+    private static final int SEEN_SAVE_INTERVAL = 20 * 60;
+
+    private void saveSeen() {
+        //one still being read in has its turn the next time
+        unsavedSeen.removeIf(pos -> !regionListNether.containsKey(pos) || saveRegion(pos, Dimension.Nether));
+    }
+
+    /** Whether a nether chunk has been seen in the overworld. */
+    public boolean seenInOverworld(ChunkPos netherChunk) {
+        return accessRegion(netherChunk, Dimension.Nether).seenInOverworld.containsKey(new ChunkPosSerializable(netherChunk));
+    }
+
+    /** Whether the account is in the nether and this chunk of it has been seen in the overworld. */
+    public boolean dismissed(ChunkPos chunkPos) {
+        return PlayerUtils.getDimension() == Dimension.Nether && seenInOverworld(chunkPos);
+    }
+
     //the suspicion level, kept as hundredths; -1 where none has been written
     public double getSusLvl(ChunkPos chunkPos) {
+        if (dismissed(chunkPos)) return -1;
         int stored = read(chunkPos, r -> r.susLvl, Integer.MIN_VALUE);
         return stored == Integer.MIN_VALUE ? -1 : stored / 100.0;
     }
 
     public void putSusLvlValue(ChunkPos chunkPos, double level) {
+        if (dismissed(chunkPos)) return;
         write(chunkPos, r -> r.susLvl, (int) Math.round(level * 100));
     }
 
@@ -881,11 +952,12 @@ public class ChunkDataManager extends Module {
 
     /**
      * A spot worth checking out for trail-follower's explore-areas (1), or one seen or ruled out
-     * (-1). Nothing new is collected on 1.12 ground while ignore-on-1d12 is on; taking a spot off
-     * always goes through, or old ones would stay on the map for good.
+     * (-1). Nothing new is collected on 1.12 ground while ignore-on-1d12 is on, nor on ground seen in
+     * the overworld; taking a spot off always goes through, or old ones would stay on the map for good.
      */
     public void putCheckoutCandidate(ChunkPos chunkPos, int val) {
         if (val > 0) {
+            if (dismissed(chunkPos)) return;
             TrailFollower follower = TrailFollower.get();
             if (follower != null && follower.ignoreAreasOn1d12.get() && oldTerrain(chunkPos)) return;
         }
@@ -893,6 +965,7 @@ public class ChunkDataManager extends Module {
     }
 
     public int getCheckoutCandidate(ChunkPos chunkPos) {
+        if (dismissed(chunkPos)) return -1;
         return read(chunkPos, r -> r.checkoutCandidates, -1);
     }
 
@@ -1014,6 +1087,7 @@ public class ChunkDataManager extends Module {
         }
 
         if (tickCounter % SWEEP_INTERVAL == 0) sweepRegions();
+        if (tickCounter % SEEN_SAVE_INTERVAL == 0) saveSeen();
 
         recordOwnTrail();
     }
