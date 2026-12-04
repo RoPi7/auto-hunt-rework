@@ -134,7 +134,8 @@ decides; in between it flies.
   nearest `area-x`/`area-z`; `PlayerGoal` flies to `player-goal-x`/`player-goal-z` and stays there;
   `Spiral` and `Grid` fly patterns round `area-x`/`area-z`, counting `spiral-step` / `grid-step` up at
   each corner reached; `Line` flies `line-predict` chunks ahead along the line of the Line group (the
-  eight rays out of `line-from`, or `line-from` to `line-to`), ahead being the travel direction's way;
+  eight rays out of `line-from`, or `line-from` to `line-to`), ahead being the travel direction's way
+  (going back and forth on it in the nether: see Stuck);
   `Passive` decides nothing and leaves the flight alone; `Stay` stands. The **Centre here** button
   sets `area-x`/`area-z` to the account and both steps to 0. The website's goal (remote-foundation)
   takes over from every mode unless `ignore-website-goal`.
@@ -186,7 +187,10 @@ decides; in between it flies.
   Baritone failing to plan the nether flight for `segment-fail-walk-seconds` walks it somewhere else to
   ask again, a crack too low to stand up in is crawled out of, soul sand is mined on a walk
   (`dig-soul-sand-while-walking`, off), and a glide that hits a wall turns away on the clearest
-  heading. If all of that still covers less than the `hardstuck-guard`'s distances in
+  heading. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
+  has moved on to -- Baritone's way round something leading back along the line, the goal going back
+  with the account -- is held and flown to (status Backtracking) instead of moving on; got no nearer
+  to in `backtrack-timeout-seconds`, one `midair-stuck-blocks` further along the line is, once. If all of that still covers less than the `hardstuck-guard`'s distances in
   `short-window-minutes` / `long-window-minutes`, the account logs off (the old black box's guard,
   without its dumps or shutdown).
 - **Lava**: the lava escape (below) has the account while it runs: Pitch40 goes off, the stuck

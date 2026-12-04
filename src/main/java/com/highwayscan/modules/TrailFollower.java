@@ -129,6 +129,12 @@ public class TrailFollower extends Module {
     //at: it is set aside
     private static final int SAME_GOAL_LIMIT = 3;
     private static final int LAST_GOALS = 8;
+    //the line in the nether: how often a goal may have come back, of how many choices, before it is
+    //held; how far ahead a held goal lies at least, and how near it counts as reached, in chunks
+    private static final int LINE_SAME_GOAL_LIMIT = 3;
+    private static final int LINE_LAST_GOALS = 60;
+    private static final int LINE_HOLD_MIN_CHUNKS = 8;
+    private static final int LINE_HOLD_REACHED_CHUNKS = 5;
 
     //a world comes a moment before its inventory does
     private static final int JOIN_GRACE_TICKS = 20 * 4;
@@ -1257,6 +1263,8 @@ public class TrailFollower extends Module {
         investigateInitialGoalReached = false;
         setAside.clear();
         lastGoals.clear();
+        lineGoals.clear();
+        lineHold = LineHold.None;
         route.clear();
         skip.reset();
         skipDriving = false;
@@ -1703,6 +1711,7 @@ public class TrailFollower extends Module {
             returnArea.clear();
             investigateInitialGoalReached = false;
             stuckGoal = null;
+            lineHold = LineHold.None;
             return;
         }
 
@@ -1723,7 +1732,7 @@ public class TrailFollower extends Module {
             }
             case PlayerGoal -> decidePlayerGoal();
             case Spiral, Grid -> decidePattern(mode);
-            case Line -> goal = nextLineChunkAhead();
+            case Line -> decideLine();
             case Skip, SkipNew -> decideSkip(mode);
             default -> decideTrail(mode);
         }
@@ -1745,6 +1754,7 @@ public class TrailFollower extends Module {
     void sendToStuckGoal(ChunkPos away) {
         goal = away;
         stuckGoal = away;
+        lineHold = LineHold.None;
         skipDriving = false;
         if (followsTrail(currentMode())) status = Status.Backtracking;
         resetBacktrackWatch();
@@ -1757,7 +1767,11 @@ public class TrailFollower extends Module {
     private boolean holdStuckGoal() {
         if (stuckGoal == null) return false;
 
-        boolean done = !stuckGoal.equals(goal) || reached(stuckGoal, reachedChunks());
+        //a goal held on the line is the line's alone, and flown to properly: the radius goals otherwise
+        //count as reached at is more than line-predict is ahead
+        boolean onLine = lineHold != LineHold.None;
+        boolean done = !stuckGoal.equals(goal) || reached(stuckGoal, onLine ? LINE_HOLD_REACHED_CHUNKS : reachedChunks())
+            || onLine && !lineInNether();
         boolean stalled = !done && backtrackStalled();
         if (!done && !stalled) return true;
 
@@ -1766,9 +1780,70 @@ public class TrailFollower extends Module {
 
         if (stuckGoal.equals(goal)) goal = null;
         stuckGoal = null;
+        //held and not got to, the line's goal is tried once more from further on, by decideLine()
+        lineHold = stalled && lineHold == LineHold.Goal ? LineHold.Stalled : LineHold.None;
         if (status == Status.Backtracking) status = Status.Following;
         resetBacktrackWatch();
         return false;
+    }
+
+    //--- the line ------------------------------------------------------------------------------------------
+
+    /** What the line holds on to: nothing, the goal that kept coming back, that one given up, or one further on. */
+    private enum LineHold { None, Goal, Stalled, Further }
+
+    private LineHold lineHold = LineHold.None;
+    //the goals the line has chosen, one entry each time the choice moved on by more than a chunk
+    private final List<ChunkPos> lineGoals = new ArrayList<>();
+
+    private boolean lineInNether() {
+        return inNether() && currentMode() == FollowMode.Line;
+    }
+
+    /**
+     * The line's goal moves with the account. In the nether, where Baritone's way round something can
+     * lead back along the line, that pulls the goal back as well, the way to the new goal leads forward
+     * again, and so on for good. So a goal that keeps coming back is held and flown to as a backtrack,
+     * as the old hunt did; got no nearer to in backtrack-timeout-seconds, one midair-stuck-blocks
+     * further along the line is. Flying ahead never brings a goal back, and one detour only twice.
+     */
+    private void decideLine() {
+        goal = nextLineChunkAhead(linePredict.get());
+
+        if (goal == null || !inNether()) {
+            lineGoals.clear();
+            lineHold = LineHold.None;
+            return;
+        }
+
+        if (lineHold == LineHold.Stalled) {
+            holdOnLine(LineHold.Further, Math.max(linePredict.get() * 2, midairStuckBlocks.get() / 16));
+            return;
+        }
+
+        if (!lineGoals.isEmpty() && near(goal, lineGoals.get(lineGoals.size() - 1))) return;
+
+        int same = 0;
+        for (ChunkPos earlier : lineGoals) if (near(goal, earlier)) same++;
+
+        lineGoals.add(goal);
+        while (lineGoals.size() > LINE_LAST_GOALS) lineGoals.remove(0);
+
+        if (same >= LINE_SAME_GOAL_LIMIT) holdOnLine(LineHold.Goal, linePredict.get());
+    }
+
+    private void holdOnLine(LineHold hold, int chunksAhead) {
+        goal = nextLineChunkAhead(Math.max(chunksAhead, LINE_HOLD_MIN_CHUNKS));
+        stuckGoal = goal;
+        lineHold = hold;
+        lineGoals.clear();
+        status = Status.Backtracking;
+        resetBacktrackWatch();
+        chat.important("[TrailFollower] " + (hold == LineHold.Goal ? "going back and forth on the line" : "further along the line then") + " -- backtracking to " + goal);
+    }
+
+    private static boolean near(ChunkPos a, ChunkPos b) {
+        return Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1;
     }
 
     //--- the skip modes --------------------------------------------------------------------------------------
@@ -2583,11 +2658,11 @@ public class TrailFollower extends Module {
     }
 
     /**
-     * The chunk line-predict chunks ahead of the account along the line, from where the account meets
+     * The chunk so many chunks ahead of the account along the line, from where the account meets
      * it; ahead is the travel direction's way along it. Without line-to the line is the eight rays
      * out of line-from, and the ray is the one the account is on or nearest to.
      */
-    private ChunkPos nextLineChunkAhead() {
+    private ChunkPos nextLineChunkAhead(int chunksAhead) {
         int fromX = lineFromX.get() >> 4;
         int fromZ = lineFromZ.get() >> 4;
         ChunkPos here = mc.player.getChunkPos();
@@ -2622,7 +2697,7 @@ public class TrailFollower extends Module {
 
         double at = (here.x - fromX) * stepX + (here.z - fromZ) * stepZ;
         double perStep = 1 / Math.max(Math.abs(stepX), Math.abs(stepZ));
-        double along = at + perStep * linePredict.get();
+        double along = at + perStep * chunksAhead;
         return new ChunkPos((int) Math.round(fromX + stepX * along), (int) Math.round(fromZ + stepZ * along));
     }
 
