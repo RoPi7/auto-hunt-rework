@@ -51,7 +51,7 @@ public class AddonElytraFly extends Module {
 
     public final Setting<FlightMode> mode = sgGeneral.add(new EnumSetting.Builder<FlightMode>()
         .name("mode")
-        .description("Bounce: the nether highway ride along travel-dir. Pitch40: the overworld's glide between two heights with rockets, steered by whoever flies the account. highway-scan picks Bounce, trail-follower picks Pitch40 in the overworld.")
+        .description("Bounce: the nether highway ride along travel-dir. Pitch40: the overworld's glide between two heights with rockets, steered by whoever flies the account. Set when the module turns on and whenever the dimension changes: Bounce in the nether, Pitch40 in the overworld and the end. Changed by hand, it holds until then.")
         .defaultValue(FlightMode.Bounce)
         .build()
     );
@@ -254,7 +254,7 @@ public class AddonElytraFly extends Module {
     public final Setting<Double> pitch40upperBounds = sgPitch40.add(new DoubleSetting.Builder()
         .name("pitch40-upper-bounds")
         .description("The top of the sawtooth: above it the glide dives.")
-        .defaultValue(257.412)
+        .defaultValue(307.0)
         .min(-128)
         .sliderMax(360)
         .build()
@@ -328,8 +328,35 @@ public class AddonElytraFly extends Module {
     private final BounceMode bounce = new BounceMode(this);
     private final Pitch40Mode pitch40 = new Pitch40Mode(this);
 
+    //the mode being flown, which the next tick brings in line with the setting, and the dimension it was picked for
+    private FlightMode flown = FlightMode.Bounce;
+    private Dimension modeDimension;
+
+    //whether a mode and a direction have been picked and are being flown; on, the module can still be waiting to
+    private boolean started = false;
+
     private boolean inPitch40() {
-        return mode.get() == FlightMode.Pitch40;
+        return started && flown == FlightMode.Pitch40;
+    }
+
+    private boolean inBounce() {
+        return started && flown == FlightMode.Bounce;
+    }
+
+    /**
+     * Whether a mode and a direction can be picked here: not in the login queue's waiting room, and
+     * not before the world has come in -- until the server has placed the account, a new world has it
+     * facing north whichever way it really faces.
+     */
+    private boolean mayStart() {
+        return mc.player != null && mc.world != null && mc.getNetworkHandler() != null
+            && mc.getNetworkHandler().isLoaded() && !HighwayScan.inEndLoginLimbo();
+    }
+
+    /** Sets the mode by the dimension: Bounce in the nether, Pitch40 in the overworld and the end. */
+    private void pickMode() {
+        modeDimension = PlayerUtils.getDimension();
+        mode.set(modeDimension == Dimension.Nether ? FlightMode.Bounce : FlightMode.Pitch40);
     }
 
     //the highway stuck detector
@@ -378,6 +405,21 @@ public class AddonElytraFly extends Module {
     public void onActivate() {
         if (!Pathing.require(this, chat)) return;
 
+        started = false;
+        if (!mayStart()) {
+            chat.debug("[ElytraFly] waiting for the world, outside the login queue, to pick a mode and a direction");
+            return;
+        }
+
+        pickMode();
+        startMode();
+    }
+
+    /** Starts the flight in the mode the setting says, with the travel direction set. */
+    private void startMode() {
+        flown = mode.get();
+        started = true;
+
         HighwayScan hunt = Modules.get().get(HighwayScan.class);
 
         if (inheritedTravelDir != null) {
@@ -390,7 +432,7 @@ public class AddonElytraFly extends Module {
             travelDir.set(Heading.nearest(mc.player.getYaw()));
         }
 
-        chat.debug("[ElytraFly] travel direction " + travelDir.get());
+        chat.debug("[ElytraFly] " + flown + ", travel direction " + travelDir.get());
 
         clearStuck();
         if (inPitch40()) pitch40.onActivate();
@@ -408,7 +450,6 @@ public class AddonElytraFly extends Module {
         }
 
         if (isActive()) toggle();
-        mode.set(FlightMode.Bounce);
 
         inheritedTravelDir = heading;
         toggle();
@@ -417,19 +458,23 @@ public class AddonElytraFly extends Module {
 
     /**
      * The trail follower's way of starting the overworld flight: the module in Pitch40, on. The yaw
-     * stays the caller's to steer. Already flying Pitch40, nothing changes; in Bounce, the module
-     * goes off and on again in Pitch40.
+     * stays the caller's to steer. Already flying Pitch40 or waiting to, nothing changes; in Bounce,
+     * changed to by hand, the module goes off and on again, which picks Pitch40.
      */
     public void flyPitch40() {
-        if (isActive() && inPitch40()) return;
+        if (isActive() && !inBounce()) return;
 
         if (isActive()) toggle();
-        mode.set(FlightMode.Pitch40);
         toggle();
     }
 
     @Override
     public void onDeactivate() {
+        stopMode();
+    }
+
+    private void stopMode() {
+        started = false;
         if (recovery == Recovery.WALK_TO_CENTRE) Pathing.cancel();
         recovery = Recovery.NONE;
         if (mc.player != null) {
@@ -630,9 +675,21 @@ public class AddonElytraFly extends Module {
         //switch-off just released straight back down -- for good, as nothing would lift them again
         if (!isActive() || mc.player == null || mc.world == null) return;
 
+        //through a portal, or the setting changed by hand: the one flight ends and the other starts
+        if (started && PlayerUtils.getDimension() != modeDimension) stopMode();
+        if (!started) {
+            if (!mayStart()) return;
+            pickMode();
+            startMode();
+        } else if (mode.get() != flown) {
+            stopMode();
+            startMode();
+        }
+
         //Pitch40 has no recoveries and no highway stuck detector: whoever steers it watches the progress
         if (inPitch40()) {
-            pitch40.onTick();
+            //the login queue's waiting room is in the end, and no place to take off
+            if (!HighwayScan.inEndLoginLimbo()) pitch40.onTick();
             return;
         }
 
@@ -659,18 +716,18 @@ public class AddonElytraFly extends Module {
 
     @EventHandler
     private void onPreTick(TickEvent.Pre event) {
-        if (!isActive() || mc.player == null || recovering() || inPitch40()) return;
+        if (!isActive() || mc.player == null || recovering() || !inBounce()) return;
         bounce.onPreTick();
     }
 
     @EventHandler
     private void onPacketSend(PacketEvent.Send event) {
-        if (isActive() && !inPitch40()) bounce.onPacketSend(event);
+        if (isActive() && inBounce()) bounce.onPacketSend(event);
     }
 
     @EventHandler
     private void onPacketReceive(PacketEvent.Receive event) {
-        if (isActive() && !inPitch40()) bounce.onPacketReceive(event);
+        if (isActive() && inBounce()) bounce.onPacketReceive(event);
     }
 
     /**
@@ -679,12 +736,13 @@ public class AddonElytraFly extends Module {
      * the account as still gliding.
      */
     public boolean recastOnLand() {
-        if (!isActive() || inPitch40() || recovering() || mc.player == null || !recast.get()) return false;
+        if (!isActive() || !inBounce() || recovering() || mc.player == null || !recast.get()) return false;
         return bounce.recastElytra(mc.player);
     }
 
     @Override
     public String getInfoString() {
+        if (!started) return "waiting";
         if (inPitch40()) return "Pitch40";
         return recovering() ? recovery.name().toLowerCase().replace('_', ' ') : "Bounce";
     }
