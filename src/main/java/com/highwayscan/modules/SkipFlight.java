@@ -371,7 +371,7 @@ public final class SkipFlight {
 
         void read(ChunkDataRegion region, Params p) {
             addAll(region.trailCenters, Kind.TrailCenter);
-            addAll(region.thinTrailCenters, Kind.ThinTrailCenter);
+            addAll(region.thinTrailCentersR2, Kind.ThinTrailCenter);
 
             region.checkoutCandidates.forEach((chunk, value) -> {
                 if (value == 1 && (p.checkoutsOn1d12() || !SusLevels.oldTerrain(region, chunk))) add(chunk, Kind.Checkout);

@@ -43,8 +43,8 @@ public class AreaAnalysis extends Module {
     //scan geometry: how the scans are shaped, not knobs
     private static final double MOB_DENSITY_RADIUS = 3;
     public static final double TRAIL_CENTER_RADIUS = 2;
-    /** A thin trail centre is a chunk with its four neighbours: the diamond of this radius. */
-    public static final int THIN_TRAIL_RADIUS = 1;
+    /** A thin trail centre is a chunk with the twelve around it: the diamond of this radius. */
+    public static final int THIN_TRAIL_RADIUS = 2;
     private static final double PACKET_AREA_RADIUS = 2.999;
     private static final double FLOW_AREA_RADIUS_2 = 6;
     private static final int FLOW_SIMULATION_RADIUS = 6;
@@ -87,7 +87,7 @@ public class AreaAnalysis extends Module {
 
     private final Setting<Integer> thinTrailCenterConsiderationRadius = sgAreas.add(new IntSetting.Builder()
         .name("trail-center-thin-consideration-radius")
-        .description("Distance to choose chunks to scan around for thin trail centers: the middles of trails three or four chunks wide. Nether only.")
+        .description("Distance to choose chunks to scan around for thin trail centers: chunks with the diamond of thirteen chunks around them old, where a trail center needs the whole 5x5. Nether only.")
         .defaultValue(8)
         .min(0)
         .sliderMax(15)

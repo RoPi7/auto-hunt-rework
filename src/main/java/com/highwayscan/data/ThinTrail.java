@@ -3,16 +3,15 @@ package com.highwayscan.data;
 /**
  * Whether a cell sits in the middle of a trail too thin for the ordinary trail-centre scan.
  *
- * That scan asks for old ground across a square: at its radius of two that is five cells either way,
- * so a trail has to be five wide before any cell of it is a centre at all. This asks for a diamond --
- * everything within a manhattan radius -- which at a radius of one is the cell and its four
- * neighbours, so three wide is enough, and the thinner trails get centres of their own.
+ * That scan asks for old ground across a square: at its radius of two that is all twenty-five cells of
+ * a 5x5. This asks for a diamond -- everything within a manhattan radius -- which at the same radius is
+ * thirteen of them, without the corners: a trail that bends, runs across the grid or is frayed at its
+ * sides gets centres of its own.
  *
  * Nothing here says a cell cannot be both kinds. A trail wide enough for the square is wide enough
  * for the diamond as well, and a chunk being a trail centre and a thin trail centre at once is fine:
  * they are separate types, drawn, followed and weighted separately. Neighbouring cells can both be
- * thin centres too, which is what a trail four wide gives -- each of its two middle columns has the
- * other, and a cell above and below, to make its diamond up.
+ * thin centres too.
  *
  * Nothing in here knows about minecraft, regions or dimensions: it is the shape and the counting, with
  * the ground handed in.

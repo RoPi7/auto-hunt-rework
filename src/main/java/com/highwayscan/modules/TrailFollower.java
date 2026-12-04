@@ -422,7 +422,7 @@ public class TrailFollower extends Module {
     public final Setting<Boolean> clusterNormalSus = clusterSetting("normal-sus", "the spots over normal-sus-level, the yellow ones on the chunk radar", false);
     public final Setting<Boolean> clusterCheckouts = clusterSetting("checkout-spots", "the checkout spots area-analysis marked", true);
     public final Setting<Boolean> clusterTrailCenters = clusterSetting("trail-centers", "the middles of trails five chunks wide and more", false);
-    public final Setting<Boolean> clusterThinTrailCenters = clusterSetting("thin-trail-centers", "the middles of trails three chunks wide and more", false);
+    public final Setting<Boolean> clusterThinTrailCenters = clusterSetting("thin-trail-centers", "the middles of thin trails: the diamond of thirteen chunks around them old, rather than the whole 5x5", false);
 
     public final Setting<Double> weightHighSus = weightSetting("high-sus", "a spot over high-sus-level", 1.2);
     public final Setting<Double> weightNormalSus = weightSetting("normal-sus", "a spot over normal-sus-level", 1.5);

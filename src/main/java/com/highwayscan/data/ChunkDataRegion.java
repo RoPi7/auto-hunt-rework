@@ -73,9 +73,10 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> floorItems;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedTrailCenters;
-    //the trails too narrow for trailCenters: see ThinTrail
-    public ConcurrentHashMap<ChunkPosSerializable, Integer> thinTrailCenters;
-    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedThinTrailCenters;
+    //the trails too narrow for trailCenters: see ThinTrail. Named after the radius they were scanned
+    //with, so what another radius marked is left behind in the file and the ground is scanned again
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> thinTrailCentersR2;
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScannedThinTrailCentersR2;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> trailCenters1d12;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> hasScanned1d12TrailCenters;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> packetSusAreaCenters;

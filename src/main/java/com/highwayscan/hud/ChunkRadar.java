@@ -359,7 +359,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderThinTrailCenters = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-thin-trail-centers")
-        .description("Marks the middles of trails too narrow for a trail center, three or four chunks wide, in the nether.")
+        .description("Marks the middles of thin trails in the nether: chunks with the diamond of thirteen chunks around them old, where a trail center needs the whole 5x5.")
         .defaultValue(true)
         .build()
     );
@@ -1606,7 +1606,7 @@ public class ChunkRadar extends HudElement {
         if (renderOwnTrail.get()) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
         if (renderTrailCenters1d12.get()) emitFlat(p, region, region.trailCenters1d12, v -> v == 1, true, trailCenterColor1d12.get());
         if (renderTrailCenters.get() && nether) emitFlat(p, region, region.trailCenters, v -> v == 1, true, trailCenterColor.get());
-        if (renderThinTrailCenters.get() && nether) emitFlat(p, region, region.thinTrailCenters, v -> v == 1, true, thinTrailCenterColor.get());
+        if (renderThinTrailCenters.get() && nether) emitFlat(p, region, region.thinTrailCentersR2, v -> v == 1, true, thinTrailCenterColor.get());
         //both levels of flow-free area: 1 the small pass, 2 the large one
         if (renderFlowAreaCenters.get()) emitFlat(p, region, region.flowSusAreaCenters, v -> v > 0, onNewChunks, flowAreaCenterColor.get());
         if (renderPacketAreaCenters.get()) emitFlat(p, region, region.packetSusAreaCenters, v -> v == 1, true, packetAreaCenterColor.get());

@@ -800,15 +800,15 @@ public class ChunkDataManager extends Module {
 
     //the trails too narrow for a trail centre -- see ThinTrail
     public void putThinTrailCenter(ChunkPos chunkPos, int val) {
-        write(chunkPos, r -> r.thinTrailCenters, val);
+        write(chunkPos, r -> r.thinTrailCentersR2, val);
     }
 
     public void putHasScannedThinTrailCenter(ChunkPos chunkPos, boolean val) {
-        write(chunkPos, r -> r.hasScannedThinTrailCenters, val ? 1 : 0);
+        write(chunkPos, r -> r.hasScannedThinTrailCentersR2, val ? 1 : 0);
     }
 
     public boolean getHasScannedThinTrailCenter(ChunkPos chunkPos) {
-        return read(chunkPos, r -> r.hasScannedThinTrailCenters, 0) == 1;
+        return read(chunkPos, r -> r.hasScannedThinTrailCentersR2, 0) == 1;
     }
 
     public void put1d12TrailCenter(ChunkPos chunkPos, int val) {
