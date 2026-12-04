@@ -3,6 +3,7 @@ package com.highwayscan.modules;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.utils.ChunkLoading;
+import com.highwayscan.utils.Obstacles;
 import meteordevelopment.meteorclient.events.game.GameJoinedEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
@@ -14,12 +15,16 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.systems.modules.world.Timer;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 
 /**
  * Slows the game clock down when the account is about to fly out of what the server has loaded, so
  * that flying outruns the server's chunk sending less. The measure is how far the nearest chunk
  * that is not loaded is: full speed while nothing unloaded is within sample-radius, and the speed
- * falls away as that ground gets nearer.
+ * falls away as that ground gets nearer. A glide about to hit a wall is slowed down as well, and let
+ * back up to speed over a second.
  */
 public class AutoTimer extends Module {
     private final SettingGroup sgGeneral = this.settings.getDefaultGroup();
@@ -94,6 +99,13 @@ public class AutoTimer extends Module {
         .build()
     );
 
+    private final Setting<Boolean> onNearingWall = sgGeneral.add(new BoolSetting.Builder()
+        .name("on-nearing-wall")
+        .description("Also slow down while gliding at a wall: from ten ticks before the hit on, down to a quarter of full speed. With the wall out of the way the speed comes back over one second.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> onServerBacklog = sgGeneral.add(new BoolSetting.Builder()
         .name("on-server-backlog")
         .description("Also slow down while the web map server has more than 20 uploaded regions still to draw, in proportion to how many: the map the account flies by stays current. Needs remote-foundation's region uploads.")
@@ -103,6 +115,14 @@ public class AutoTimer extends Module {
 
     //how many regions the server may have waiting before the timer slows down for it
     private static final int SERVER_BACKLOG_REGIONS = 20;
+
+    //a wall ahead: how many ticks before the hit the timer starts to slow down, the slowest it gets, how
+    //long it takes back to full speed, and the speed into a wall, in blocks a tick, below which the game
+    //deals no damage for it
+    private static final double WALL_TICKS = 10;
+    private static final double WALL_MIN_SPEED = 0.25;
+    private static final long WALL_RELEASE_MS = 1000;
+    private static final double WALL_HARMLESS_SPEED = 0.3;
 
     //what the timer sees and computes every tick: routine only
     private final ChatLog chat = ChatLog.debugOnly(this);
@@ -122,6 +142,44 @@ public class AutoTimer extends Module {
     private boolean withinJoinGrace() {
         return joinGraceSeconds.get() > 0 && joinedAtMs > 0
             && System.currentTimeMillis() - joinedAtMs < joinGraceSeconds.get() * 1000L;
+    }
+
+    //the lowest the last wall took the timer to, and when that was: in real time, as above
+    private double wallLowest = 1;
+    private long wallLowestAtMs = 0;
+
+    /** The timer speed for the wall ahead: down at once as it gets nearer, back up over WALL_RELEASE_MS. */
+    private double speedForWall() {
+        double wanted = Math.max(WALL_MIN_SPEED, Math.min(1, ticksToWall() / WALL_TICKS));
+        long now = System.currentTimeMillis();
+
+        double released = wallLowest + (1 - wallLowest) * Math.min(1, (now - wallLowestAtMs) / (double) WALL_RELEASE_MS);
+
+        if (wanted > released) return released;
+
+        wallLowest = wanted;
+        wallLowestAtMs = now;
+        return wanted;
+    }
+
+    /**
+     * In how many ticks the glide hits a wall the way it is going; infinite with none near enough to
+     * matter. Only the sides of blocks are walls, and only what the glide hits hard enough to be hurt
+     * by: not the floor or the ceiling, nor a wall it brushes along.
+     */
+    private double ticksToWall() {
+        if (!mc.player.isGliding()) return Double.POSITIVE_INFINITY;
+
+        Vec3d velocity = mc.player.getVelocity();
+        double speed = velocity.length();
+        if (speed < WALL_HARMLESS_SPEED) return Double.POSITIVE_INFINITY;
+
+        Vec3d eye = mc.player.getEyePos();
+        BlockHitResult hit = Obstacles.ahead(eye, velocity.multiply(1 / speed), speed * WALL_TICKS);
+        if (hit == null || hit.getSide().getAxis() == Direction.Axis.Y) return Double.POSITIVE_INFINITY;
+
+        double into = Math.abs(hit.getSide().getAxis() == Direction.Axis.X ? velocity.x : velocity.z);
+        return into < WALL_HARMLESS_SPEED ? Double.POSITIVE_INFINITY : eye.distanceTo(hit.getPos()) / speed;
     }
 
     private void setAutoTimer() {
@@ -185,6 +243,16 @@ public class AutoTimer extends Module {
                     chat.debug("AutoTimer: the server has " + queued + " regions to draw -> timerSpeed=" + timerSpeed);
                 }
             }
+        }
+
+        if (!fullSpeed && !regearing && !mc.player.isOnGround() && onNearingWall.get()) {
+            double cap = Math.max(timerMin.get(), speedForWall());
+            if (cap < timerSpeed) {
+                timerSpeed = cap;
+                chat.debug("AutoTimer: a wall ahead, or just out of the way -> timerSpeed=" + timerSpeed);
+            }
+        } else {
+            wallLowest = 1;
         }
 
         timer.setOverride(timerSpeed);

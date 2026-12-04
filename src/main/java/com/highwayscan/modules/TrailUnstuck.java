@@ -3,6 +3,7 @@ package com.highwayscan.modules;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
+import com.highwayscan.utils.Obstacles;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
@@ -2059,9 +2060,8 @@ final class TrailUnstuck {
         Vec3d dir = Vec3d.fromPolar(0, yaw);
         for (double up : new double[]{0, 1.5}) {
             Vec3d from = eye.add(0, up, 0);
-            Vec3d to = from.add(dir.multiply(WALL_ESCAPE_RANGE));
-            BlockHitResult hit = mc.world.raycast(new RaycastContext(from, to, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
-            if (hit != null && hit.getType() == HitResult.Type.BLOCK) best = Math.min(best, from.distanceTo(hit.getPos()));
+            BlockHitResult hit = Obstacles.ahead(from, dir, WALL_ESCAPE_RANGE);
+            if (hit != null) best = Math.min(best, from.distanceTo(hit.getPos()));
         }
         return best;
     }
