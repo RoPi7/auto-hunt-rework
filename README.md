@@ -435,11 +435,11 @@ area's weight (twice with a flow-free ring around it), `flowlessAreaWeight` and 
 and every indicator that fires at a chunk adds its weight. The groups:
 
 - General: `adaptive-mode`, `deactivateOnHighway`, `filter-in-deep-nether`.
-- Level: `high-sus-lvl`, `very-high-sus-lvl`, `extremely-high-sus-lvl` with their thresholds, and
-  the two rings `surrounded` / `surrounded-2` with radius, diamond and weight.
+- Level: `high-sus-lvl`, `very-high-sus-lvl`, `extremely-high-sus-lvl` with their thresholds.
 - Entities: `high-amount-of-entities`, `very-high-amount-of-entities`, `high-local-mob-density`,
   `high-amount-of-on-lava-entities`, `high-up-strider`.
-- Area: `spawnless-area`, `gaps-in-floor-items`, `singular-old-chunk` (unwired).
+- Area: the two rings `surrounded` / `surrounded-2` with radius, diamond and weight,
+  `spawnless-area`, `gaps-in-floor-items`, `singular-old-chunk` (unwired).
 - Terrain: `sus-lava`, `sus-blocks` (with `susBlocks`), `sus-pillar`.
 - Combinations: `return-portal-spot`, `hidden-portal-spot`.
 - Config: `flowlessAreaWeight`. Portal check: as before.

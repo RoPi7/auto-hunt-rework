@@ -105,8 +105,8 @@ public class PortalSkipDetector extends Module {
     /** Every indicator, in the order they are listed. */
     public enum Indicator {
         HighSusLvl("high-sus-lvl", "A chunk's suspicion level passes logOnHighSusLvlThresh.", Reaction.LogOff, Weighing.None, Group.Level),
-        Surrounded("surrounded", "Every chunk within surrounded-radius of a suspicious chunk is suspicious itself. surrounded-weight is what the closed ring adds to the chunk's level unless this is set to Ignore.", Reaction.Ignore, Weighing.ByAnalysis, Group.Level),
-        Surrounded2("surrounded-2", "The same for the wider ring, surrounded-radius-2, which is the stronger reading.", Reaction.Ignore, Weighing.ByAnalysis, Group.Level),
+        Surrounded("surrounded", "Every chunk within surrounded-radius of a suspicious chunk is suspicious itself. surrounded-weight is what the closed ring adds to the chunk's level unless this is set to Ignore.", Reaction.Ignore, Weighing.ByAnalysis, Group.Area),
+        Surrounded2("surrounded-2", "The same for the wider ring, surrounded-radius-2, which is the stronger reading.", Reaction.Ignore, Weighing.ByAnalysis, Group.Area),
         VeryHighSusLvl("very-high-sus-lvl", "A chunk's suspicion level passes veryHighSusLvlThresh.", Reaction.LogOff, Weighing.None, Group.Level),
         ExtremelyHighSusLvl("extremely-high-sus-lvl", "A chunk's suspicion level passes extremelyHighSusLvlThresh.", Reaction.LogOff, Weighing.None, Group.Level),
         HighAmountOfEntities("high-amount-of-entities", "The mobs seen in an old chunk add up past highAmountOfEntitiesThreshold.", Reaction.LogOff, Weighing.OnFire, Group.Entities),
@@ -200,7 +200,7 @@ public class PortalSkipDetector extends Module {
     public final Setting<Integer> surroundedWeight = new IntSetting.Builder()
         .name("surrounded-weight")
         .description("How much the first ring adds to the chunk's level, in the same units as the thresholds. 0 is a ring that counts for nothing.")
-        .defaultValue(20)
+        .defaultValue(10)
         .min(0)
         .sliderMax(190)
         .build();
@@ -221,8 +221,8 @@ public class PortalSkipDetector extends Module {
 
     public final Setting<Integer> surroundedWeight2 = new IntSetting.Builder()
         .name("surrounded-weight-2")
-        .description("How much the wider ring adds, on top of the first. With the defaults the two rings together carry a somewhat-suspicious chunk over the very-suspicious threshold. 0 turns this one off, as does a radius of 0.")
-        .defaultValue(40)
+        .description("How much the wider ring adds, on top of the first. With the defaults the two rings together add 30. 0 turns this one off, as does a radius of 0.")
+        .defaultValue(20)
         .min(0)
         .sliderMax(190)
         .build();
