@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "package": "com.highwayscan.mixin.baritone",
+  "plugin": "com.highwayscan.pathing.BaritoneMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ElytraLandingMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

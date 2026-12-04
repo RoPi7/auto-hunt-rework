@@ -163,7 +163,11 @@ decides; in between it flies.
 - **Flight**: in the nether Baritone's elytra process flies to the goal and the follower takes off
   for it -- a jump where three blocks overhead are free, the elytra opened level on the way down;
   elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
-  goes into an empty hotbar slot when there is none in the hotbar.
+  goes into an empty hotbar slot when there is none in the hotbar. While the follower is on, Baritone
+  does not look for a landing spot within 48 blocks of a goal as it otherwise does ("Path complete,
+  searching for safe landing spot..."): it circles there until the next goal comes
+  (`ElytraLandingMixin`). Its emergency landing, short of rockets or elytra durability, stays, and
+  `portal-skip-detector`'s flights land as before, the follower being off for them.
 - **Stuck**: the old stash hunt's stuck handling, whole (the helper `TrailUnstuck`). Every
   `stuck-interval` ticks the follower checks it has covered `stuck-distance`: three checks short is a
   soft stuck (status Stuck; the next decision follows afresh), nine short -- or less than
@@ -566,8 +570,12 @@ Mods folder, Fabric Loader 0.18.2 or newer on Minecraft 1.21.11, Java 21:
   - `baritone-1.21.11-SNAPSHOT.jar`, Meteor's Baritone build, from
     https://maven.meteordev.org/snapshots/meteordevelopment/baritone/1.21.11-SNAPSHOT/.
 
-  All three ship the same `baritone.api` package, which is all the addon uses; the mod id does not
-  matter. The addon keeps its Baritone calls in one class (`pathing.BaritoneBridge`) that is only
+  All three ship the same `baritone.api` package, which is all the addon calls; the mod id does not
+  matter. The one thing changed inside Baritone is its landing at a goal (`ElytraLandingMixin`, in a
+  mixin config of its own that may fail to apply). The elytra process is looked for by what is in it,
+  as the `api` jar renames it; the log says at startup which class it was found in, or that this build
+  has none, and then Baritone lands at trail-follower's goals as it always did.
+  The addon keeps its Baritone calls in one class (`pathing.BaritoneBridge`) that is only
   loaded once a Baritone is found, so without one the addon still loads: `highway-scan`,
   `auto-regear` and `addon-elytra-fly` then switch themselves off again the moment they are turned
   on and say in chat that Baritone is missing. The other modules and the HUD work without it.

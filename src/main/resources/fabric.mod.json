@@ -17,7 +17,8 @@
   },
   "accessWidener": "highway-scan.accesswidener",
   "mixins": [
-    "highway-scan.mixins.json"
+    "highway-scan.mixins.json",
+    "highway-scan-baritone.mixins.json"
   ],
   "custom": {
     "meteor-client:color": "225,120,25",

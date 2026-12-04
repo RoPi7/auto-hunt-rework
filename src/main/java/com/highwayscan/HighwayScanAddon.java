@@ -20,6 +20,7 @@ import com.highwayscan.modules.ClearState;
 import com.highwayscan.modules.RemoteFoundation;
 import com.highwayscan.modules.TrailFollower;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
+import com.highwayscan.pathing.BaritoneMixinPlugin;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.LavaEscape;
 import com.highwayscan.utils.PersistentState;
@@ -49,6 +50,11 @@ public class HighwayScanAddon extends MeteorAddon {
     public void onInitialize() {
         LOG.info("Initializing Highway Scan");
         LOG.info("Highway Scan: Baritone is {} -- highway-scan, trail-follower, auto-regear and addon-elytra-fly need it", Pathing.describe());
+        if (Pathing.available()) {
+            String landing = BaritoneMixinPlugin.landingIn();
+            if (landing != null) LOG.info("Highway Scan: Baritone's landing at the goal found in {} -- held off while trail-follower is on", landing);
+            else LOG.warn("Highway Scan: Baritone's landing at the goal not found in this build -- it will land at trail-follower's goals");
+        }
 
         //the data and the analysis first: the modules after them look them up in their constructors
         Modules.get().add(new ChunkDataManager());
