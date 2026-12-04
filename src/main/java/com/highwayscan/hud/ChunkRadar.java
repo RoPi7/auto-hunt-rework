@@ -174,7 +174,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> showRanges = sgGeneral.add(new BoolSetting.Builder()
         .name("show-ranges")
-        .description("Draws the ranges the hunt picks goals by. While highway-scan is on, its HW-investigate-activation-range as a circle round the account and the two edges of the scan-highway-min-angle cone about the travel direction: a trail goal counts inside the circle and outside the cone, drawn beyond the element's square when it is wider than that. Otherwise trail-follower's, as the web map draws them: the follow range (green) and the backtrack range (blue, dashed) -- half discs, or keep-ahead-angle sectors, ahead of the travel direction with strict-travel-dir, else circles -- the band an investigation starts from (orange) and, while investigating, max-investigate-range round the return spot (cyan) -- or in Line mode the line it follows (magenta); these are cut off at the element's edge.")
+        .description("Draws the ranges the hunt picks goals by. While highway-scan is on, its HW-investigate-activation-range as a circle round the account and the two edges of the scan-highway-min-angle cone about the travel direction: a trail goal counts inside the circle and outside the cone. Otherwise trail-follower's, as the web map draws them: the follow range (green) and the backtrack range (blue, dashed) -- half discs, or keep-ahead-angle sectors, ahead of the travel direction with strict-travel-dir, else circles -- the band an investigation starts from (orange) and, while investigating, max-investigate-range round the return spot (cyan) -- or in Line mode the line it follows (magenta). The ranges are drawn in full, beyond the element's square where they are wider than it; only the line is cut off at its edge.")
         .defaultValue(true)
         .build()
     );
@@ -1256,8 +1256,8 @@ public class ChunkRadar extends HudElement {
     }
 
     //trail-follower's ranges, in the web map's colours: the follow range, the backtrack range, the
-    //investigate band and the max-investigate-range round the return spot. Cut off at the element's
-    //edge: the backtrack range is thousands of blocks across
+    //investigate band and the max-investigate-range round the return spot. Drawn whole, past the
+    //element's square where they are wider than it
     private static final Color FOLLOW_RANGE_COLOR = new Color(61, 220, 132, 230);
     private static final Color BACKTRACK_RANGE_COLOR = new Color(79, 140, 255, 230);
     private static final Color FOLLOWER_INVESTIGATE_COLOR = new Color(255, 122, 26, 230);
@@ -1360,7 +1360,7 @@ public class ChunkRadar extends HudElement {
         }
     }
 
-    /** Arcs and rays round a world point, in the player's yaw convention, cut off at the element's edge. */
+    /** Arcs and rays round a world point, in the player's yaw convention, drawn whole however far past the element they reach. */
     private final class RangeDraw {
         final HudRenderer renderer;
         final double originX, originY, scale, playerX, playerZ;
@@ -1392,14 +1392,14 @@ public class ChunkRadar extends HudElement {
                 if (dashed && i % 2 == 1) continue;
                 double a1 = from + (to - from) * i / steps;
                 double a2 = from + (to - from) * (i + 1) / steps;
-                lineBetweenWorldPoints(renderer, px(x, a1, radius), pz(z, a1, radius), px(x, a2, radius), pz(z, a2, radius),
+                lineUnclipped(renderer, px(x, a1, radius), pz(z, a1, radius), px(x, a2, radius), pz(z, a2, radius),
                     originX, originY, half, scale, playerX, playerZ, color);
             }
         }
 
         /** A ray along a yaw from `fromDist` to `toDist` blocks out. */
         void ray(double x, double z, double toDist, double yaw, double fromDist, Color color) {
-            lineBetweenWorldPoints(renderer, px(x, yaw, fromDist), pz(z, yaw, fromDist), px(x, yaw, toDist), pz(z, yaw, toDist),
+            lineUnclipped(renderer, px(x, yaw, fromDist), pz(z, yaw, fromDist), px(x, yaw, toDist), pz(z, yaw, toDist),
                 originX, originY, half, scale, playerX, playerZ, color);
         }
     }
