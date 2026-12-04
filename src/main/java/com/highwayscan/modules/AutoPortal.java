@@ -111,7 +111,7 @@ public class AutoPortal extends Module {
     private final Setting<Integer> offsetForward = sgGeneral.add(new IntSetting.Builder()
         .name("offsetForward")
         .description("How many blocks ahead of the account the frame is measured from, on the ground.")
-        .defaultValue(0)
+        .defaultValue(2)
         .sliderRange(-5, 5)
         .build()
     );

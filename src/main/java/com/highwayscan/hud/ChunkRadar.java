@@ -16,6 +16,7 @@ import meteordevelopment.meteorclient.settings.IntSetting;
 import com.highwayscan.modules.NetherHighways;
 import com.highwayscan.modules.SkipFlight;
 import com.highwayscan.modules.TrailFollower;
+import com.highwayscan.utils.ChunkLoading;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.ColorSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -132,6 +133,13 @@ public class ChunkRadar extends HudElement {
     private final Setting<Boolean> renderTrailGoals = sgGeneral.add(new BoolSetting.Builder()
         .name("render-trail-goals")
         .description("Shows the trail goals: where the recent, 1.12 and ancient trails reach the edge of what has been seen.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderNetherInOverworld = sgGeneral.add(new BoolSetting.Builder()
+        .name("render-nether-in-overworld")
+        .description("In the overworld, draws the nether's chunks under the map: every layer switched on, each nether chunk as the eight by eight overworld chunks it stands for, in darker colors. The overworld's own chunks are a little see-through then, so it shows under them.")
         .defaultValue(true)
         .build()
     );
@@ -1008,7 +1016,7 @@ public class ChunkRadar extends HudElement {
         //scale 1, origin 0, half 0, centred on the region's corner: quadAt() puts each chunk at its
         //own local coordinates
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
-        Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0);
+        Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0, false, false);
         emitRegionLayers(pass, region);
         emitEdges(pass, region);
 
@@ -1050,10 +1058,24 @@ public class ChunkRadar extends HudElement {
         double playerZ = mc.player.getZ();
         int half = getWidth() / 2;
 
+        //The nether under the overworld's map: drawn before anything else, and with quads of its own,
+        //since an eight times larger one shares its corner with an ordinary chunk's
+        boolean overNether = renderNetherInOverworld.get() && dim == Dimension.Overworld;
+        if (overNether) {
+            loadVisibleNether(chunkData, playerX, playerZ, range);
+
+            Map<ScreenKey, PendingQuad> netherQuads = new LinkedHashMap<>();
+            Pass netherPass = new Pass(netherQuads, x, y, scale, playerX, playerZ, range, half, true, false);
+            for (ChunkDataRegion region : visibleRegions(chunkData, Dimension.Nether, playerX / 8, playerZ / 8, range / 8)) {
+                emitRegionLayers(netherPass, region);
+            }
+            for (PendingQuad q : netherQuads.values()) renderer.quad(q.x, q.y, q.w, q.h, q.color);
+        }
+
         //one quad per screen position, the layers composited into it in order, so a chunk with
         //several layers is one blended quad rather than several overlapping ones
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
-        Pass pass = new Pass(quads, x, y, scale, playerX, playerZ, range, half);
+        Pass pass = new Pass(quads, x, y, scale, playerX, playerZ, range, half, false, overNether);
 
         for (ChunkDataRegion region : visibleRegions(chunkData, dim, playerX, playerZ, range)) {
             emitRegionLayers(pass, region);
@@ -1415,6 +1437,22 @@ public class ChunkRadar extends HudElement {
         renderer.line(x1, y1, x2, y2, color);
     }
 
+    /** The nether regions under the visible window read in from disk, in the background: in the overworld nothing else loads them. */
+    private void loadVisibleNether(ChunkDataManager chunkData, double playerX, double playerZ, double range) {
+        //until the server has said where the account is it stands at 0, 0
+        if (!ChunkLoading.playerPlaced()) return;
+
+        ConcurrentHashMap<RegionPos, ChunkDataRegion> nether = chunkData.getDimensionRegionList(Dimension.Nether);
+        double regionBlocks = RegionPos.REGION_SIZE * 16 * 8.0;
+
+        for (int rx = (int) Math.floor((playerX - range) / regionBlocks); rx <= (int) Math.floor((playerX + range) / regionBlocks); rx++) {
+            for (int rz = (int) Math.floor((playerZ - range) / regionBlocks); rz <= (int) Math.floor((playerZ + range) / regionBlocks); rz++) {
+                if (nether.containsKey(new RegionPos(rx, rz))) continue;
+                chunkData.accessRegion(new ChunkPos(RegionPos.toChunkCoords(rx), RegionPos.toChunkCoords(rz)), Dimension.Nether);
+            }
+        }
+    }
+
     //only the regions the visible window touches, looked up rather than created
     private Collection<ChunkDataRegion> visibleRegions(ChunkDataManager chunkData, Dimension dimension, double playerX, double playerZ, double range) {
         ConcurrentHashMap<RegionPos, ChunkDataRegion> regionList = chunkData.getDimensionRegionList(dimension);
@@ -1437,13 +1475,20 @@ public class ChunkRadar extends HudElement {
         return visible;
     }
 
-    //one frame's mapping from chunk coordinates to the widget
+    //one frame's mapping from chunk coordinates to the widget. The nether underlay is the same layers
+    //through a second one: its chunks eight times the size, darker, and the map over it thinned
     private static final class Pass {
+        static final double UNDERLAY_BRIGHTNESS = 0.6;
+        static final double OVERLAY_OPACITY = 0.7;
+
         final Map<ScreenKey, PendingQuad> acc;
         final double originX, originY, scale, playerX, playerZ, range;
         final int half;
+        final boolean underlay, overUnderlay;
+        final int posScale;
 
-        Pass(Map<ScreenKey, PendingQuad> acc, double originX, double originY, double scale, double playerX, double playerZ, double range, int half) {
+        Pass(Map<ScreenKey, PendingQuad> acc, double originX, double originY, double scale, double playerX, double playerZ, double range, int half,
+             boolean underlay, boolean overUnderlay) {
             this.acc = acc;
             this.originX = originX;
             this.originY = originY;
@@ -1452,14 +1497,30 @@ public class ChunkRadar extends HudElement {
             this.playerZ = playerZ;
             this.range = range;
             this.half = half;
+            this.underlay = underlay;
+            this.overUnderlay = overUnderlay;
+            this.posScale = underlay ? 8 : 1;
         }
 
+        //a new color always: the one handed in is often the setting's own
+        private Color shade(Color c) {
+            if (underlay) return new Color((int) (c.r * UNDERLAY_BRIGHTNESS), (int) (c.g * UNDERLAY_BRIGHTNESS), (int) (c.b * UNDERLAY_BRIGHTNESS), c.a);
+            if (overUnderlay) return new Color(c.r, c.g, c.b, (int) Math.round(c.a * OVERLAY_OPACITY));
+            return c;
+        }
+
+        boolean visible(ChunkPosSerializable chunkPos) {
+            return visible(chunkPos.getStartX() * posScale, chunkPos.getStartZ() * posScale);
+        }
+
+        //blocks of the dimension the account is in
         boolean visible(int startX, int startZ) {
             return Math.abs(playerX - startX) < range && Math.abs(playerZ - startZ) < range;
         }
 
         void quadAt(double worldX, double worldZ, Color c) {
             if (c == null || c.a <= 0) return;
+            c = shade(c);
 
             double screenX = (worldX - playerX) / 16 * scale + half + originX;
             double screenY = (worldZ - playerZ) / 16 * scale + half + originY;
@@ -1468,14 +1529,14 @@ public class ChunkRadar extends HudElement {
             PendingQuad existing = acc.get(key);
 
             if (existing == null) {
-                acc.put(key, new PendingQuad(screenX, screenY, scale, scale, c));
+                acc.put(key, new PendingQuad(screenX, screenY, scale * posScale, scale * posScale, c));
             } else {
                 existing.color = compositeOver(existing.color, c);
             }
         }
 
         void quad(ChunkPosSerializable chunkPos, Color c) {
-            if (visible(chunkPos.getStartX(), chunkPos.getStartZ())) quadAt(chunkPos.getStartX(), chunkPos.getStartZ(), c);
+            if (visible(chunkPos)) quadAt(chunkPos.getStartX() * posScale, chunkPos.getStartZ() * posScale, c);
         }
 
         void quad(ChunkPos chunkPos, Color c) {
@@ -1616,7 +1677,7 @@ public class ChunkRadar extends HudElement {
 
             for (Map.Entry<ChunkPosSerializable, Integer> entry : region.susLvl.entrySet()) {
                 ChunkPosSerializable chunkPos = entry.getKey();
-                if (!p.visible(chunkPos.getStartX(), chunkPos.getStartZ())) continue;
+                if (!p.visible(chunkPos)) continue;
 
                 //NaN where the chunk has been seen in the overworld: no suspicion left to show
                 double own = SusLevels.own(region, chunkPos);
@@ -1651,7 +1712,8 @@ public class ChunkRadar extends HudElement {
             if (renderMarks.get(mark).get()) emitFlat(p, region, mark.of(region), v -> v > 0, true, markColors.get(mark).get());
         }
 
-        if (renderSeenInOverworld.get() && nether) emitFlat(p, region, region.seenInOverworld, v -> v == 1, true, seenInOverworldColor.get());
+        //not under the overworld's map, which shows by itself what has been seen of it
+        if (renderSeenInOverworld.get() && nether && !p.underlay) emitFlat(p, region, region.seenInOverworld, v -> v == 1, true, seenInOverworldColor.get());
 
         if (renderCheckoutGoals.get()) {
             Color col = checkoutGoalColor.get();
