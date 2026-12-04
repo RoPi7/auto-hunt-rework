@@ -11,6 +11,8 @@ import com.highwayscan.remote.RegionSync;
 import com.highwayscan.remote.RemoteRoutine;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
+import com.highwayscan.utils.PersistentState;
+import com.highwayscan.utils.StateJson;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.widgets.WWidget;
 import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
@@ -51,6 +53,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -706,6 +709,55 @@ public class RemoteFoundation extends Module {
     private RemoteRoutine pendingRoutine = null;
     private long lastReheadingMs = 0;
 
+    //whether the above is this run's own: a goal came, was cleared or was cancelled, or was read back
+    private boolean goalKnown = false;
+
+    //the routine's key in the saved state, for a clear of the routine alone
+    public static final String ROUTINE = "routine";
+
+    /** Whether a routine waits for the goal. */
+    public boolean routineWaiting() {
+        return pendingRoutine != null;
+    }
+
+    /**
+     * What {@link PersistentState} keeps: the website's goal and the routine waiting for it, which the
+     * server hands out once. A rejoin does not need it -- this module runs on at the main menu -- but a
+     * restart does. Null with neither.
+     */
+    public JsonObject saveState() {
+        if (goalX == null) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("x", goalX);
+        o.addProperty("z", goalZ);
+        o.addProperty("dimension", goalDimension.name());
+        o.addProperty("heading", goalHeading.name());
+        o.addProperty("logOff", logOffOnArrival);
+        if (pendingRoutine != null) o.add(ROUTINE, pendingRoutine.payload);
+        return o;
+    }
+
+    /** After a restart: the goal as it was, unless the website has said something since. Says what was picked up, or null. */
+    public String resumeState(JsonObject o) {
+        if (goalKnown) return null;
+        goalKnown = true;
+        if (!isActive() || goalX != null || !o.has("x") || !o.has("z")) return null;
+
+        Dimension dimension = StateJson.constant(o, "dimension", Dimension.class, null);
+        Heading heading = StateJson.constant(o, "heading", Heading.class, null);
+        if (dimension == null || heading == null) return null;
+
+        goalX = StateJson.integer(o, "x", 0);
+        goalZ = StateJson.integer(o, "z", 0);
+        goalDimension = dimension;
+        goalHeading = heading;
+        logOffOnArrival = StateJson.bool(o, "logOff");
+        JsonObject routine = StateJson.object(o, ROUTINE);
+        pendingRoutine = routine == null ? null : RemoteRoutine.parse(routine);
+        return "the website's goal " + goalX + " " + goalZ + (pendingRoutine != null ? " with the routine waiting for it" : "");
+    }
+
     /** The website's goal as a chunk, or null. */
     public ChunkPos remoteGoal() {
         return goalX == null ? null : new ChunkPos(goalX >> 4, goalZ >> 4);
@@ -754,7 +806,8 @@ public class RemoteFoundation extends Module {
 
             boolean routine = flag(clear, "routine");
             boolean goal = flag(clear, "goal");
-            if (routine || goal || flag(clear, "errand")) mc.execute(() -> clear(routine, goal, null));
+            boolean errand = flag(clear, "errand");
+            if (routine || goal || errand) mc.execute(() -> ClearState.get().clear(ClearState.Origin.website, errand, false, false, routine, goal));
         }, clearPollInFlight);
     }
 
@@ -784,6 +837,7 @@ public class RemoteFoundation extends Module {
 
         if (policy.equals("cancel")) {
             pendingRoutine = null;
+            PersistentState.forget(Set.of(), true);
             chat.important("[RemoteFoundation] the website cancelled the routine waiting for the goal");
             return;
         }
@@ -801,6 +855,7 @@ public class RemoteFoundation extends Module {
 
         RemoteRoutine routine = RemoteRoutine.parse(payload);
 
+        goalKnown = true;
         goalX = x;
         goalZ = z;
         goalDimension = PlayerUtils.getDimension();
@@ -912,15 +967,22 @@ public class RemoteFoundation extends Module {
     }
 
     /**
-     * Clears what the website set: the routine waiting for the goal, and the goal itself. The
-     * website's errand has nothing to clear in this addon. From the button (origin "click") the
-     * website is told, so it drops its routine list and pending goal too; from the website
-     * (origin null) it has done so already.
+     * clear-state's half here: what the website set, the routine waiting for the goal and the goal
+     * itself, which trail-follower may be flying to as its own. Says what there was, or null.
      */
-    public void clear(boolean routine, boolean goal, String origin) {
+    public String clearWebsite(boolean routine, boolean goal) {
+        if (goal) goalKnown = true;
+
+        String was = null;
+        if (goal && goalX != null) was = "the website's goal " + goalX + " " + goalZ + " forgotten";
+        if (routine && pendingRoutine != null) was = (was == null ? "" : was + "; ") + "the routine waiting for it dropped";
+
         if (routine) pendingRoutine = null;
 
         if (goal) {
+            TrailFollower follower = TrailFollower.get();
+            if (follower != null && follower.goal != null && follower.goal.equals(remoteGoal())) follower.goal = null;
+
             goalX = null;
             goalZ = null;
             goalDimension = null;
@@ -928,18 +990,18 @@ public class RemoteFoundation extends Module {
             logOffOnArrival = false;
         }
 
-        chat.important("[RemoteFoundation] cleared" + (routine ? " the routine" : "") + (routine && goal ? " and" : "") + (goal ? " the goal" : "")
-            + (origin == null ? " for the website" : ""));
+        return was;
+    }
 
-        if (origin != null) {
-            JsonObject body = body();
-            body.addProperty("errand", true);
-            body.addProperty("routine", routine);
-            body.addProperty("goal", goal);
-            body.addProperty("source", "client");
-            body.addProperty("origin", origin);
-            post("/postClear", body, null);
-        }
+    /** Tells the website what was cleared here, so it drops its own side: its routine list and its pending goal. */
+    public void postClear(boolean errand, boolean routine, boolean goal, String origin) {
+        JsonObject body = body();
+        body.addProperty("errand", errand);
+        body.addProperty("routine", routine);
+        body.addProperty("goal", goal);
+        body.addProperty("source", "client");
+        body.addProperty("origin", origin);
+        post("/postClear", body, null);
     }
 
     //=== the buttons ===========================================================================================
@@ -959,7 +1021,7 @@ public class RemoteFoundation extends Module {
         };
 
         WButton clear = list.add(theme.button("Clear state")).widget();
-        clear.action = () -> clear(true, true, "click");
+        clear.action = () -> ClearState.get().press();
 
         return list;
     }

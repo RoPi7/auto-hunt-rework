@@ -9,6 +9,11 @@ import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
 import com.highwayscan.utils.LavaEscape;
+import com.highwayscan.utils.PersistentState;
+import com.highwayscan.utils.StateJson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -1107,6 +1112,9 @@ public class TrailFollower extends Module {
 
     //--- the mode and the travel direction --------------------------------------------------------------
 
+    //the mode of the last tick: as the world is left there may already be another one
+    private FollowMode modeBefore = null;
+
     /** The follow mode of the dimension the account is in. The skip modes are the overworld's alone: elsewhere they are Recent. */
     public FollowMode currentMode() {
         FollowMode mode = inNether() ? netherFollowMode.get() : overworldFollowMode.get();
@@ -1285,8 +1293,117 @@ public class TrailFollower extends Module {
         lastWorld = mc.world;
         ticksSinceJoin = JOIN_GRACE_TICKS;
         emptyInventoryTicks = 0;
+        loggingOff = false;
         resetInvestigationWatch();
         resetBacktrackWatch();
+    }
+
+    //--- across a disconnect -----------------------------------------------------------------------------------
+
+    //a logoff the follower decided on itself: it is done with what it was doing, and the next join starts
+    //afresh. The world is only left some ticks later, so it stands until the follower is reset then
+    private boolean loggingOff = false;
+
+    //more goals set aside than this are not worth writing every few seconds
+    private static final int MAX_KEPT_CHUNKS = 4000;
+
+    /** What {@link PersistentState} keeps of the follower. Null when off. */
+    public JsonObject saveState() {
+        if (!isActive() || loggingOff) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("mode", (modeBefore == null ? overworldFollowMode.get() : modeBefore).name());
+        o.addProperty("status", status.name());
+        StateJson.put(o, "goal", goal);
+        StateJson.put(o, "stuckGoal", stuckGoal);
+        StateJson.put(o, "returnGoal", returnGoal);
+        o.addProperty("returnYaw", returnYaw);
+        StateJson.put(o, "trailSpot", trailSpot);
+        o.addProperty("trailSpotYaw", trailSpotYaw);
+        o.addProperty("goalReached", investigateInitialGoalReached);
+        o.addProperty("investigateYaw", investigateYaw);
+        if (pickedRandomDirection) o.addProperty("lostYaw", lostYaw);
+
+        StateJson.put(o, "setAside", setAside, MAX_KEPT_CHUNKS);
+        StateJson.put(o, "skipSetAside", skip.setAside(), MAX_KEPT_CHUNKS);
+
+        JsonArray bearings = new JsonArray();
+        for (double bearing : travelBearings) bearings.add(bearing);
+        o.add("bearings", bearings);
+        StateJson.put(o, "lastBearingGoal", lastBearingGoal);
+
+        o.addProperty("regearTried", regearTried);
+        return o;
+    }
+
+    /**
+     * Back from a disconnect: the goal, the investigation or the way back as they were, and what the
+     * run had set aside. A follow mode changed since starts afresh. A regear being picked up as well
+     * has the account first, and {@link #regearFinished} hands it on. Says what was picked up, or null.
+     */
+    public String resumeState(JsonObject o, boolean regearing) {
+        //without the regear it was for, the shortage gets its regear afresh
+        regearTried = regearing && StateJson.bool(o, "regearTried");
+
+        if (StateJson.constant(o, "mode", FollowMode.class, null) != currentMode()) return null;
+
+        setAside.addAll(StateJson.chunks(o, "setAside"));
+        skip.setAside(StateJson.chunks(o, "skipSetAside"));
+
+        if (o.get("bearings") instanceof JsonArray bearings) {
+            for (JsonElement bearing : bearings) if (bearing.isJsonPrimitive()) travelBearings.add(bearing.getAsDouble());
+        }
+        lastBearingGoal = StateJson.chunkPos(o, "lastBearingGoal");
+
+        trailSpot = StateJson.chunkPos(o, "trailSpot");
+        trailSpotYaw = (float) StateJson.number(o, "trailSpotYaw", 0);
+        pickedRandomDirection = o.has("lostYaw");
+        lostYaw = (float) StateJson.number(o, "lostYaw", 0);
+
+        Status saved = StateJson.constant(o, "status", Status.class, Status.Following);
+        goal = StateJson.chunkPos(o, "goal");
+        returnGoal = StateJson.chunkPos(o, "returnGoal");
+        returnYaw = (float) StateJson.number(o, "returnYaw", 0);
+        stuckGoal = StateJson.chunkPos(o, "stuckGoal");
+
+        //an investigation is nothing without the spot it turned aside at, nor a way back without a goal
+        boolean whole = switch (saved) {
+            case Investigating -> goal != null && returnGoal != null;
+            case Backtracking, ExploreArea -> goal != null;
+            default -> true;
+        };
+        //a soft stuck is the walk it was in the middle of, which is gone
+        status = whole && saved != Status.Stuck ? saved : Status.Following;
+
+        if (status == Status.Investigating) {
+            investigateInitialGoalReached = StateJson.bool(o, "goalReached");
+            investigateFromX = mc.player.getX();
+            investigateFromZ = mc.player.getZ();
+            investigateYaw = StateJson.number(o, "investigateYaw", TrailGoals.yawTowards(goal.getCenterX() - investigateFromX, goal.getCenterZ() - investigateFromZ));
+        }
+        if (returnGoal != null) buildReturnArea(returnGoal);
+
+        if (!regearing) regearFinished();
+        return "trail-follower is " + status + (goal == null ? "" : " to " + goal)
+            + (status == Status.Investigating ? ", back to " + returnGoal + " afterwards" : "");
+    }
+
+    /** clear-state: the follower starts afresh where it is. Says what was dropped, or null. */
+    public String clearTrail() {
+        if (!isActive()) return null;
+
+        Status was = status;
+        ChunkPos had = goal;
+        unstuck.deactivate();
+        resetState();
+
+        //a regear under way walks by baritone as well
+        AutoRegear regear = regear();
+        if (mc.player != null && (regear == null || !regear.currentlyRegearing)) {
+            Pathing.cancel();
+            releaseMovementKeys();
+        }
+        return "trail-follower starts afresh" + (had == null ? "" : " instead of " + was + " to " + had);
     }
 
     /** The regear is over: the follower carries on from where it was, flight and all. */
@@ -1402,6 +1519,17 @@ public class TrailFollower extends Module {
             armCompanionModules();
         }
 
+        //only just joined: what it was doing before the disconnect comes first
+        if (PersistentState.holding()) {
+            if (HighwayScan.inEndLoginLimbo()) {
+                stopFlying();
+                quiet("sat in the login limbo at " + mc.player.getBlockX() + " " + mc.player.getBlockZ());
+            }
+            return;
+        }
+
+        modeBefore = currentMode();
+
         //The lava escape has the account: its keys, its Baritone, its elytra, its hotbar slots. The
         //Pitch40 flight goes off once, the stuck handling drops what it had going, and nothing else is
         //done -- the stuck watch and the hardstuck guard included -- until it is out.
@@ -1433,12 +1561,6 @@ public class TrailFollower extends Module {
 
         //too little ground covered for minutes while the follower drives the account logs off
         if (unstuck.tickHardstuckGuard(drivingTheAccount())) return;
-
-        if (HighwayScan.inEndLoginLimbo()) {
-            stopFlying();
-            quiet("sat in the login limbo at " + mc.player.getBlockX() + " " + mc.player.getBlockZ());
-            return;
-        }
 
         if (ticksSinceJoin < JOIN_GRACE_TICKS) {
             stopFlying();
@@ -2822,6 +2944,7 @@ public class TrailFollower extends Module {
         stopFlying();
         Pathing.cancel();
 
+        loggingOff = true;
         RemoteFoundation.get().logOff("TrailFollower", why);
 
         if (!stayOnWhenDisconnected.get() && isActive()) toggle();

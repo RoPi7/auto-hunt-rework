@@ -5,7 +5,10 @@ import com.highwayscan.pathing.Pathing;
 import com.highwayscan.data.SusLevels;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.ChunkLoading;
+import com.highwayscan.utils.PersistentState;
 import com.highwayscan.utils.Reactions;
+import com.highwayscan.utils.StateJson;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BlockListSetting;
 import meteordevelopment.meteorclient.settings.BoolSetting;
@@ -954,6 +957,14 @@ public class PortalSkipDetector extends Module {
         if (mc.player == null || mc.world == null) return false;
         if (PlayerUtils.getDimension() != Dimension.Nether) return false;
 
+        //only just joined: whoever had the account before the disconnect is asked first
+        if (PersistentState.holding()) {
+            pendingReason = reason;
+            pendingSpot = spot != null ? spot : mc.player.getChunkPos();
+            pendingSince = mc.player.age;
+            return true;
+        }
+
         //on the way to somewhere a person sent it: no errand and no logoff -- the spot keeps its mark
         if (flyingToPlayerGoal()) {
             if (mc.player.age - playerGoalSaidAt > PLAYER_GOAL_SAY_TICKS) {
@@ -1042,6 +1053,8 @@ public class PortalSkipDetector extends Module {
             armCompanionsNextTick = false;
             armCompanions();
         }
+
+        if (PersistentState.holding()) return;
 
         if (portalStep == PortalStep.None && pendingSpot != null && mc.player != null && mc.world != null) {
             if (mc.player.age - pendingSince > PENDING_GIVE_UP_TICKS) {
@@ -1901,6 +1914,134 @@ public class PortalSkipDetector extends Module {
         } else {
             Pathing.pathTo(new Pathing.XZ(chunk.getCenterX(), chunk.getCenterZ()));
         }
+    }
+
+    //--- across a disconnect ---------------------------------------------------------------------------------
+
+    /** Whether there is an errand, or one waiting for a takeoff. */
+    public boolean errandUnderWay() {
+        return portalStep != PortalStep.None || pendingSpot != null;
+    }
+
+    /** What {@link PersistentState} keeps: the errand, and the one waiting for a takeoff. Null with neither. */
+    public JsonObject saveState() {
+        if (!isActive() || !errandUnderWay()) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("step", portalStep.name());
+        if (portalStep != PortalStep.None) {
+            o.addProperty("reason", portalReason);
+            StateJson.put(o, "target", portalTarget);
+            o.addProperty("score", portalScore);
+            StateJson.put(o, "overworldPortal", overworldPortal);
+            StateJson.put(o, "stepOutFrom", stepOutFrom);
+            o.addProperty("rebuilds", portalRebuilds);
+            o.addProperty("huntWasActive", huntWasActive);
+        }
+        if (pendingSpot != null) {
+            StateJson.put(o, "pendingSpot", pendingSpot);
+            o.addProperty("pendingReason", pendingReason);
+        }
+        return o;
+    }
+
+    /**
+     * Back from a disconnect in the middle of an errand: carried on with from the dimension the account
+     * is in now, which is what says how far it got. The trail follower stays off until the errand hands
+     * it back, as it would have. Carried off -- a death, a teleport -- or in the end, the errand is
+     * dropped and the follower goes back on now. A build auto-portal was on for the errand, switched off
+     * with it as the world was left, is switched back on to get its own state back. Says what was picked
+     * up, or null.
+     */
+    public String resumeState(JsonObject o, boolean carriedOff, boolean wasBuilding) {
+        ChunkPos waiting = StateJson.chunkPos(o, "pendingSpot");
+        if (waiting != null && !carriedOff) {
+            pendingSpot = waiting;
+            pendingReason = StateJson.string(o, "pendingReason");
+            pendingSince = mc.player.age;
+        }
+
+        PortalStep saved = StateJson.constant(o, "step", PortalStep.class, PortalStep.None);
+        if (saved == PortalStep.None) return pendingSpot == null ? null : "the errand to " + pendingSpot + " waits for a takeoff again";
+
+        pendingSpot = null;
+        pendingReason = null;
+
+        TrailFollower follower = TrailFollower.get();
+        huntWasActive = StateJson.bool(o, "huntWasActive");
+        portalReason = StateJson.string(o, "reason");
+        portalTarget = StateJson.chunkPos(o, "target");
+        portalScore = (long) StateJson.number(o, "score", 0);
+        portalRebuilds = StateJson.integer(o, "rebuilds", 0);
+
+        Dimension here = PlayerUtils.getDimension();
+        if (carriedOff || here == Dimension.End || portalTarget == null) {
+            stopAutoPortal();
+            boolean huntBack = huntWasActive;
+            resetPortalCheck();
+            huntWasActive = false;
+            if (huntBack && follower != null && !follower.isActive()) follower.toggle();
+            return "the portal errand is dropped, the account is somewhere else" + (huntBack ? " -- trail-follower back on" : "");
+        }
+
+        if (follower != null && follower.isActive()) follower.toggle();
+
+        AutoPortal autoPortal = Modules.get().get(AutoPortal.class);
+        boolean buildsHere = saved == (here == Dimension.Nether ? PortalStep.Portaling : PortalStep.PortalingBack);
+        if (wasBuilding && buildsHere && !autoPortal.isActive()) autoPortal.toggle();
+
+        if (here == Dimension.Nether) {
+            switch (saved) {
+                case Flying -> {
+                    portalStep = PortalStep.Flying;
+                    flyTo(portalTarget);
+                }
+                //auto-portal builds on with its own state; done or gone, tickPortaling looks for what is left of it
+                case Portaling -> portalStep = PortalStep.Portaling;
+                //it had been through, or was on its way back: what is left is to step out of the portal
+                default -> enterSteppingClear();
+            }
+        } else {
+            overworldPortal = StateJson.blockPos(o, "overworldPortal");
+            BlockPos from = StateJson.blockPos(o, "stepOutFrom");
+
+            switch (saved) {
+                //through while it was away, or not finished counting
+                case Flying, Portaling, Loading -> {
+                    BlockPos portal = overworldPortal;
+                    enterLoading();
+                    if (portal != null) overworldPortal = portal;
+                }
+                case PortalingBack -> {
+                    if (autoPortal.isActive() || nearestPortalBlock() != null) portalStep = PortalStep.PortalingBack;
+                    else enterPortalingBack("back from a disconnect on the way home");
+                }
+                //stepped out from where it stands, with the block picked afresh
+                case WalkingOut -> portalStep = PortalStep.WalkingOut;
+                case SteppingClear -> portalStep = PortalStep.SteppingClear;
+                default -> {
+                    stepOutFrom = from;
+                    portalStep = PortalStep.WalkingBack;
+                }
+            }
+        }
+
+        stepTicks = 0;
+        return "the portal errand to " + portalTarget + " goes on with " + portalStep + (huntWasActive ? ", trail-follower off until it is done" : "");
+    }
+
+    /** clear-state: the errand is ended, the one waiting as well. Says what was, or null. */
+    public String clearErrand() {
+        if (!errandUnderWay()) return null;
+
+        String was = portalStep != PortalStep.None ? "the portal errand to " + portalTarget + " ended at " + portalStep : "the errand waiting for a takeoff dropped";
+        if (portalStep != PortalStep.None && huntWasActive) was += ", trail-follower left off";
+
+        resetPortalCheck();
+        huntWasActive = false;
+        pendingSpot = null;
+        pendingReason = null;
+        return was;
     }
 
     //back in the nether with nothing worth logging off for: the follower goes back on

@@ -3,7 +3,10 @@ package com.highwayscan.modules;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
+import com.highwayscan.utils.PersistentState;
 import com.highwayscan.utils.ProjectileShield;
+import com.highwayscan.utils.StateJson;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -543,6 +546,76 @@ public class AutoPortal extends Module {
         selectObsidianInHotbar();
     }
 
+    //--- across a disconnect -------------------------------------------------------------------------
+
+    /** What {@link PersistentState} keeps of a build: where its frame goes. Null when off. */
+    public JsonObject saveState() {
+        if (!isActive()) return null;
+
+        JsonObject o = new JsonObject();
+        StateJson.put(o, "startPos", startPos);
+        StateJson.put(o, "anchor", plannedAnchor);
+        o.addProperty("axisX", plannedAxisX);
+        o.addProperty("mining", miningOnGroundFallback);
+        if (midairPortal) StateJson.put(o, "midairBase", echestPos);
+        return o;
+    }
+
+    /**
+     * Back from a disconnect: the same frame built on, not another one beside it. In another dimension
+     * the portal has done its job, and a portal already lit here is walked into. Anywhere else than
+     * where it was building it builds from where it is. Says what was picked up, or null.
+     */
+    public String resumeState(JsonObject o, boolean sameDimension, boolean samePlace) {
+        if (!sameDimension) {
+            toggle();
+            return "auto-portal's portal has done its job -- off";
+        }
+        if (!samePlace) return null;
+
+        BlockPos anchor = StateJson.blockPos(o, "anchor");
+        BlockPos base = StateJson.blockPos(o, "midairBase");
+        BlockPos measuredFrom = base != null ? base : anchor;
+
+        if (measuredFrom != null) {
+            for (BlockPos pos : BlockPos.iterateOutwards(measuredFrom, 4, 5, 4)) {
+                if (mc.world.getBlockState(pos).getBlock() != Blocks.NETHER_PORTAL) continue;
+
+                BlockPos lit = pos.toImmutable();
+                if (mc.world.getBlockState(mc.player.getBlockPos()).getBlock() != Blocks.NETHER_PORTAL) Pathing.pathTo(new Pathing.Block(lit));
+                toggle();
+                return "auto-portal's portal at " + lit.toShortString() + " is lit -- walking in";
+            }
+        }
+
+        //part of the obsidian is in the frame by now, so the count before the first block is past
+        ticksAlive = 1;
+
+        if (base != null && mc.world.getBlockState(base).getBlock() == Blocks.OBSIDIAN) {
+            echestPos = base;
+            midairPortal = true;
+            midairStep = 2;
+        } else if (anchor != null) {
+            plannedAnchor = anchor;
+            plannedAxisX = StateJson.bool(o, "axisX");
+            miningOnGroundFallback = StateJson.bool(o, "mining");
+        } else {
+            return null;
+        }
+
+        BlockPos start = StateJson.blockPos(o, "startPos");
+        if (start != null) startPos = start;
+        return "auto-portal builds on at " + (midairPortal ? base : anchor).toShortString();
+    }
+
+    /** clear-state: the build is ended. Says so, or null with none under way. */
+    public String clearBuild() {
+        if (!isActive()) return null;
+        if (mc.player != null) Pathing.cancel();
+        toggle();
+        return "auto-portal off";
+    }
+
     //--- the midair brake --------------------------------------------------------------------------
 
     /** Whether the brake has the account slow enough to place the block under it. */
@@ -704,6 +777,9 @@ public class AutoPortal extends Module {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
+
+        //only just joined: where the frame was going comes first
+        if (PersistentState.holding()) return;
 
         ticksAlive = ticksAlive + 1;
 

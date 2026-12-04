@@ -6,8 +6,11 @@ import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.utils.Heading;
 import com.highwayscan.utils.LavaEscape;
+import com.highwayscan.utils.PersistentState;
+import com.highwayscan.utils.StateJson;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChunkLoading;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -513,8 +516,87 @@ public class HighwayScan extends Module {
         lastWorld = mc.world;
         ticksSinceJoin = JOIN_GRACE_TICKS;   //switched on by hand in a world already there: no wait
         emptyInventoryTicks = 0;
+        loggingOff = false;
         resetInvestigationWatch();
         resetBacktrackWatch();
+    }
+
+    //--- across a disconnect -----------------------------------------------------------------------------------
+
+    //a logoff the hunt decided on itself: it is done with what it was doing, and the next join starts afresh.
+    //The world is only left some ticks later, so it stands until the hunt is reset then
+    private boolean loggingOff = false;
+
+    /** What {@link PersistentState} keeps of the hunt: the investigation or the way back it is on. Null when off. */
+    public JsonObject saveState() {
+        if (!isActive() || loggingOff) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("status", status.name());
+        if (status != Status.Following) {
+            StateJson.put(o, "goal", goal);
+            StateJson.put(o, "returnSpot", returnGoalBlockPos);
+            o.addProperty("returnYaw", returnYaw);
+            o.addProperty("goalReached", investigateInitialGoalReached);
+            o.addProperty("toRoadUnseen", retargetedToHighway);
+            o.addProperty("trailYaw", trailYaw);
+        }
+        o.addProperty("regearTried", regearTried);
+        return o;
+    }
+
+    /**
+     * Back from a disconnect: the investigation or the way back walked again from here -- by
+     * {@link #regearFinished} when a regear is being picked up as well, which has the account first.
+     * Says what was picked up, or null with the hunt simply following the road.
+     */
+    public String resumeState(JsonObject o, boolean regearing) {
+        //without the regear it was for, the shortage gets its regear afresh
+        regearTried = regearing && StateJson.bool(o, "regearTried");
+
+        Status saved = StateJson.constant(o, "status", Status.class, Status.Following);
+        ChunkPos savedGoal = StateJson.chunkPos(o, "goal");
+        BlockPos savedSpot = StateJson.blockPos(o, "returnSpot");
+        if (saved == Status.Following || savedGoal == null || savedSpot == null) return null;
+
+        goal = savedGoal;
+        returnGoalBlockPos = savedSpot;
+        returnGoal = new ChunkPos(savedSpot);
+        returnYaw = (float) StateJson.number(o, "returnYaw", highwayYaw());
+        boolean roadUnseen = StateJson.bool(o, "toRoadUnseen");
+
+        if (saved == Status.Investigating) {
+            status = Status.Investigating;
+            investigateInitialGoalReached = StateJson.bool(o, "goalReached");
+            trailFromX = mc.player.getX();
+            trailFromZ = mc.player.getZ();
+            trailYaw = StateJson.number(o, "trailYaw", TrailGoals.yawTowards(goal.getCenterX() - trailFromX, goal.getCenterZ() - trailFromZ));
+            buildReturnArea(returnGoal);
+            if (!regearing) regearFinished();
+            return "highway-scan is investigating " + goal + ", back to " + savedSpot.toShortString() + " afterwards";
+        }
+
+        status = Status.Backtracking;
+        if (regearing) retargetedToHighway = roadUnseen;
+        else startBacktracking(roadUnseen);
+        return "highway-scan is on its way back to the road at " + savedSpot.toShortString();
+    }
+
+    /** clear-state: the hunt starts afresh where it is. Says what was dropped, or null. */
+    public String clearTrail() {
+        if (!isActive()) return null;
+
+        Status was = status;
+        resetState();
+        if (was == Status.Following) return null;
+
+        //a regear under way walks by baritone as well
+        AutoRegear regear = regear();
+        if (mc.player != null && (regear == null || !regear.currentlyRegearing)) {
+            Pathing.cancel();
+            releaseMovementKeys();
+        }
+        return "highway-scan follows the road again instead of " + was;
     }
 
     /**
@@ -672,6 +754,9 @@ public class HighwayScan extends Module {
             quiet("sat in the login limbo at " + mc.player.getBlockX() + " " + mc.player.getBlockZ());
             return;
         }
+
+        //only just joined: what it was doing before the disconnect comes first
+        if (PersistentState.holding()) return;
 
         //The lava escape has the account: its keys, its Baritone, its elytra. The Bounce flight goes off
         //once -- it sets keys and pitch every tick -- and nothing else here is touched until it is out,
@@ -1565,6 +1650,7 @@ public class HighwayScan extends Module {
 
         stopFlying();
         Pathing.cancel();
+        loggingOff = true;
 
         //AutoReconnect off, the reason recorded and told to the website, the disconnect
         RemoteFoundation.get().logOff("HighwayScan", why);

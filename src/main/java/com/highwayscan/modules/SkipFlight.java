@@ -100,6 +100,15 @@ public final class SkipFlight {
         params = null;
     }
 
+    /** The targets left alone for this run, as nether chunks, for the state kept across a disconnect. */
+    List<ChunkPos> setAside() {
+        return setAside.stream().map(cell -> new ChunkPos(cell.x(), cell.z())).toList();
+    }
+
+    void setAside(List<ChunkPos> cells) {
+        for (ChunkPos cell : cells) setAside.add(new Cell(cell.x, cell.z));
+    }
+
     //whatever is still being planned was for the route now gone
     private void discardRoute() {
         route.clear();

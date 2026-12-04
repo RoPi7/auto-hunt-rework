@@ -40,6 +40,9 @@ public final class RemoteRoutine {
     public Integer autoTimerRadius;
     public String routineId;
 
+    /** What this was parsed from, for a routine that waits across a restart. */
+    public JsonObject payload = new JsonObject();
+
     /** The keys that came with a value this addon has no use for, for the debug chat. */
     public final List<String> ignored = new ArrayList<>();
 
@@ -60,6 +63,7 @@ public final class RemoteRoutine {
     /** Reads the website's flat settings object. Values that do not parse are listed as ignored. */
     public static RemoteRoutine parse(JsonObject payload) {
         RemoteRoutine r = new RemoteRoutine();
+        r.payload = payload;
 
         for (Map.Entry<String, JsonElement> entry : payload.entrySet()) {
             String key = entry.getKey().trim();

@@ -220,6 +220,11 @@ public class BetterAutoLog extends Module {
         }
     }
 
+    /** When real keyboard or mouse input last arrived, 0 for never. */
+    public long lastRealInputMs() {
+        return lastRealInputMs;
+    }
+
     /** No real keyboard or mouse input for a minute: only then may anything here log off. */
     public boolean isAfk() {
         return System.currentTimeMillis() - lastRealInputMs >= AFK_THRESHOLD_SECONDS * 1000L;

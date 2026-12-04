@@ -4,7 +4,11 @@ import com.highwayscan.utils.ChatLog;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
+import com.highwayscan.utils.PersistentState;
 import com.highwayscan.utils.ProjectileShield;
+import com.highwayscan.utils.StateJson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.packets.InventoryEvent;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -307,9 +311,7 @@ public class AutoRegear extends Module {
         eflyWasActive = efly != null && efly.isActive();
         if (eflyWasActive) efly.toggle();
 
-        lookingFor.clear();
-        lookingFor.addAll(missingNeeds());
-        if (lookingFor.isEmpty()) lookingFor.addAll(needs());
+        lookForWhatIsMissing();
 
         noteHotbar();
         restoreMoves = 0;
@@ -379,6 +381,156 @@ public class AutoRegear extends Module {
         pausedForMobs = false;
 
         if (mc.player != null) setPressed(mc.options.sneakKey, false);
+    }
+
+    private void lookForWhatIsMissing() {
+        lookingFor.clear();
+        lookingFor.addAll(missingNeeds());
+        if (lookingFor.isEmpty()) lookingFor.addAll(needs());
+    }
+
+    //--- across a disconnect -------------------------------------------------------------------------------------
+
+    /**
+     * What {@link PersistentState} keeps of a regear: the step, where the chest and the box stand, how
+     * far the exchange has got, and what it is to put back at the end. Null with none under way.
+     */
+    public JsonObject saveState() {
+        if (!isActive() || !currentlyRegearing) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("step", currentStep);
+        StateJson.put(o, "chest", echestPos);
+        o.addProperty("chestPlacedBelow", echestPlacedBelow);
+        StateJson.put(o, "box", shulkerPos);
+        o.addProperty("boxFromSlot", takenFromChestSlot);
+        o.addProperty("exchangeSlot", regearFromShulkSlot);
+        o.addProperty("exchangeProgress", regearFromShulkProgress);
+        o.addProperty("boxesBefore", shulkerItemsBefore);
+        o.add("lookingFor", StateJson.array(lookingFor.stream().map(Need::name).toList()));
+        o.addProperty("eflyWasActive", eflyWasActive);
+
+        JsonObject homes = new JsonObject();
+        hotbarHomes.forEach(homes::addProperty);
+        o.add("hotbar", homes);
+        return o;
+    }
+
+    /** Where a saved regear had its box standing or lying, or null when it was not out in the world. */
+    public static String boxLeftAt(JsonObject o) {
+        int step = StateJson.integer(o, "step", 0);
+        BlockPos box = StateJson.blockPos(o, "box");
+        return box != null && step >= 5 && step <= 7 ? box.toShortString() : null;
+    }
+
+    /**
+     * Back from a disconnect in the middle of a regear: carried on with at the step it was at, the box
+     * and the chest looked for where they stood, rather than begun again with the box left in the world.
+     * The server may be a little ahead of or behind what was written, so the step is checked against
+     * the ground and the inventory. Says where it is.
+     */
+    public String resumeState(JsonObject o) {
+        lookingFor.clear();
+        List<String> names = StateJson.strings(o, "lookingFor");
+        for (Need need : needs()) if (names.contains(need.name())) lookingFor.add(need);
+        if (lookingFor.isEmpty()) lookForWhatIsMissing();
+
+        JsonObject homes = StateJson.object(o, "hotbar");
+        if (homes != null) {
+            hotbarHomes.clear();
+            for (Map.Entry<String, JsonElement> home : homes.entrySet()) {
+                int slot = StateJson.integer(homes, home.getKey(), -1);
+                if (slot >= 0 && slot < 9) hotbarHomes.put(home.getKey(), slot);
+            }
+        }
+
+        echestPos = StateJson.blockPos(o, "chest");
+        echestPlacedBelow = StateJson.bool(o, "chestPlacedBelow");
+        shulkerPos = StateJson.blockPos(o, "box");
+        takenFromChestSlot = StateJson.integer(o, "boxFromSlot", -1);
+        regearFromShulkSlot = StateJson.integer(o, "exchangeSlot", 0);
+        regearFromShulkProgress = StateJson.integer(o, "exchangeProgress", -1);
+        shulkerItemsBefore = StateJson.integer(o, "boxesBefore", -1);
+        eflyWasActive = StateJson.bool(o, "eflyWasActive");
+
+        int saved = StateJson.integer(o, "step", 0);
+        currentStep = saved;
+        resumeAfterFight();     //the containers are closed: back to the step that opens them
+        checkAgainstTheWorld();
+
+        currentlyRegearing = true;
+        tickCounter = 0;
+        waitTicks = 20;
+
+        return "auto-regear carries on at step " + currentStep + (saved == currentStep ? "" : " (it was at " + saved + ")")
+            + (shulkerPos != null && currentStep >= 5 && currentStep <= 7 ? ", its shulker box at " + shulkerPos.toShortString() : "");
+    }
+
+    private void checkAgainstTheWorld() {
+        if (echestPos != null && loaded(echestPos) && !mc.world.getBlockState(echestPos).isOf(Blocks.ENDER_CHEST)) {
+            chat.important("Regear: the ender chest is no longer at " + echestPos.toShortString());
+            echestPos = null;
+            echestPlacedBelow = false;
+        }
+        if (currentStep <= 2 && echestPos == null) currentStep = 0;
+
+        //placed, and the disconnect came before that was written
+        if (currentStep == 4 && !inventoryHoldsShulker()) {
+            BlockPos standing = nearestBoxInReach();
+            if (standing != null) {
+                shulkerPos = standing;
+                currentStep = 5;
+            }
+        }
+
+        //not where it was placed: back in the inventory it is placed again, with the exchange as far as
+        //it had got; otherwise it has been broken, and is picked up like one the regear broke itself
+        if (currentStep == 5 && shulkerPos != null && loaded(shulkerPos) && !allowedShulkerBlock(mc.world.getBlockState(shulkerPos).getBlock())) {
+            if (inventoryHoldsShulker()) {
+                shulkerPos = null;
+                currentStep = 4;
+            } else {
+                shulkerItemsBefore = countShulkerItems();
+                currentStep = 7;
+            }
+        }
+    }
+
+    private boolean loaded(BlockPos pos) {
+        return mc.world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private BlockPos nearestBoxInReach() {
+        for (BlockPos pos : BlockPos.iterateOutwards(mc.player.getBlockPos(), 4, 4, 4)) {
+            if (allowedShulkerBlock(mc.world.getBlockState(pos).getBlock()) && inReach(pos)) return pos.toImmutable();
+        }
+        return null;
+    }
+
+    /**
+     * On at a join with nothing to carry on with: begun over now that the inventory has come in -- what
+     * is missing was worked out from an empty one, and the hunts coming on may have called it off.
+     */
+    public void startAfresh() {
+        lookForWhatIsMissing();
+        noteHotbar();
+        currentlyRegearing = true;
+    }
+
+    /** clear-state: the regear is ended as it stands. Says where that leaves the box, or null with none under way. */
+    public String clearRegear() {
+        if (!isActive()) return null;
+
+        BlockPos box = currentStep >= 5 && currentStep <= 7 ? shulkerPos : null;
+        String was = "the regear ended at step " + currentStep + (box == null ? "" : " -- its shulker box is left at " + box.toShortString());
+
+        if (mc.player != null && containerOpen()) mc.player.closeHandledScreen();
+        HighwayScan hunt = Modules.get().get(HighwayScan.class);
+        if (hunt != null) hunt.allowRegearAgain();
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null) follower.allowRegearAgain();
+        giveUp();
+        return was;
     }
 
     //--- shulker boxes and elytras -----------------------------------------------------------------------------
@@ -1354,6 +1506,9 @@ public class AutoRegear extends Module {
             return false;
         }
 
+        //ground that has not come in says nothing about the box on it
+        if (!loaded(shulkerPos)) return false;
+
         if (!allowedShulkerBlock(mc.world.getBlockState(shulkerPos).getBlock())) {
             //not there: the placement did not take (the box is still in the inventory) or the server
             //has not shown it yet -- a few ticks of patience, then the placement is asked for again
@@ -2116,6 +2271,9 @@ public class AutoRegear extends Module {
     @EventHandler
     private void onPostTick(TickEvent.Post event) {
         if (mc.world == null || mc.player == null) return;
+
+        //only just joined: what the regear was in the middle of comes first
+        if (PersistentState.holding()) return;
 
         if (mc.world.getBlockState(mc.player.getBlockPos()).isOf(Blocks.LAVA)) {
             if (currentStep < 3) {

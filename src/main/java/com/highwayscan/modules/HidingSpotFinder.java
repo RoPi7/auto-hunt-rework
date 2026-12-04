@@ -4,6 +4,9 @@ import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
+import com.highwayscan.utils.PersistentState;
+import com.highwayscan.utils.StateJson;
+import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
@@ -156,9 +159,44 @@ public class HidingSpotFinder extends Module {
         armNextTick = true;
     }
 
+    //--- across a disconnect -------------------------------------------------------------------------------
+
+    /** What {@link PersistentState} keeps: that the account was parking, and the follower off for it. Null otherwise. */
+    public JsonObject saveState() {
+        if (!isActive() || step == Step.Watching) return null;
+
+        JsonObject o = new JsonObject();
+        o.addProperty("step", step.name());
+        o.addProperty("followerWasOn", followerWasOn);
+        return o;
+    }
+
+    /** Back from a disconnect in the middle of parking: parked from here. */
+    public String resumeState(JsonObject o) {
+        followerWasOn = StateJson.bool(o, "followerWasOn");
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null && follower.isActive()) follower.toggle();
+
+        step = Step.Braking;
+        stepTicks = 0;
+        return "hiding-spot-finder goes on parking";
+    }
+
+    /** clear-state: no parking any more, the spots are watched for again. Says so, or null when it was not parking. */
+    public String clearParking() {
+        if (!isActive() || step == Step.Watching) return null;
+
+        boolean followerOff = followerWasOn;
+        step = Step.Watching;
+        stepTicks = 0;
+        followerWasOn = false;
+        return "hiding-spot-finder no longer parking" + (followerOff ? ", trail-follower left off" : "");
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
+        if (PersistentState.holding()) return;
 
         if (armNextTick) {
             armNextTick = false;

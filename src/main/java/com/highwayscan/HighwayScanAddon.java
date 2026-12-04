@@ -16,11 +16,13 @@ import com.highwayscan.modules.AutoTimer;
 import com.highwayscan.modules.BetterAutoLog;
 import com.highwayscan.modules.ChunkAnalysis;
 import com.highwayscan.modules.ChunkDataManager;
+import com.highwayscan.modules.ClearState;
 import com.highwayscan.modules.RemoteFoundation;
 import com.highwayscan.modules.TrailFollower;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.LavaEscape;
+import com.highwayscan.utils.PersistentState;
 import com.mojang.logging.LogUtils;
 import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
@@ -67,6 +69,7 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new StashAlert());
         Modules.get().add(new HidingSpotFinder());
         Modules.get().add(new RemoteFoundation());
+        Modules.get().add(new ClearState());
 
         Hud.get().register(ChunkRadar.INFO);
 
@@ -79,6 +82,9 @@ public class HighwayScanAddon extends MeteorAddon {
             return hunt == null ? null : hunt.chatLog();
         };
         LavaEscape.register();
+
+        //what the modules are in the middle of, kept across a disconnect
+        PersistentState.register();
     }
 
     @Override

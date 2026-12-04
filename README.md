@@ -73,6 +73,7 @@ passes. See below.
 | `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. |
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
 | `remote-foundation` | The addon's one connection to the web map server, and the one place the other modules go for anything remote: the player-state heartbeat, the website's connect/disconnect/restart commands, the session upkeep of an unattended client, and every module's logoff message. See below. |
+| `clear-state` | A button: clears what the modules are in the middle of and switches itself off. Also holds the settings of what is kept across a disconnect. See below. |
 | HUD `chunk-radar` | `main-chunk-radar` marks the one radar (of several on the HUD) whose colours draw the region pictures uploaded to the web map. Terrain age, old/new chunks, the three kinds of trail goals, the hunt's goal and return area, the highway network, the account and its travel direction, and (`show-ranges`, on) the ranges the hunt picks goals by. While `highway-scan` is on: its investigate activation range as a circle round the account with the edges of the min-angle cone as lines. Otherwise `trail-follower`'s, as the web map draws them (all of these in full, beyond the element's square where they are wider than it): the follow range (green) and the backtrack range (blue, dashed) as circles, the band an investigation starts from (orange: further than `investigate-min-angle` off the heading, between `min-investigate-range` and `investigate-activation-range`), and while investigating `max-investigate-range` round the return spot (cyan); in Line mode, the line it follows instead, cut off at the element's edge (magenta: line-from to line-to, or the eight rays out of line-from). `render-nether-in-overworld` (on) draws the nether's chunks under the overworld's map: every layer switched on, each nether chunk eight by eight overworld chunks large and darkened, the overworld's own chunks thinned to 70% so it shows under them; not in the web map's pictures. The Analysis group brings back the old radar's layers for the deep analysis, with the old names, defaults and colours (Analysis colors): `render-spawnless-gap` (nether; opacity by gap, its own colours above `spawn-gap-threshold` and on 1.12 ground), `render-own-trail` (off by default), `render-trail-centers` and `render-thin-trail-centers` (nether) and `render-trail-centers-1-12`, `render-flow-area-centers`, `render-packet-area-centers`, `render-edges` (chunk-analysis's edge values over `edge-cutoff`, while trail-finder runs), `render-seen-maxdist` (chunks entity-analysis has counted), `render-mob-halo` (spread mob counts, three level colours), `render-mobs`, `render-unfinished-chunks`, `render-sus-lvl` (six colours by five thresholds, the level stretched by `terrainMobWeight` and raised by portal-skip-detector's closed rings, never very or extremely suspicious beside a portal), `renderFloorItems`, `renderOnLavaEntities`, `render-1-12-area-centers`, `render-spawnless-areas`, and in the Other group, off by default with each colour under its layer, `render-cave-disturbances` and one layer per suspicious reading (`render-sus-air-low`, `render-sus-air-high`, `render-mob-clusters`, `render-high-striders`, `render-unusual-entities`, `render-rockets`, `render-shifted-minecarts`, `render-stacked-minecarts`, each kept in a region map of its own -- they shared one before, and old files' shared map is skipped on reading), `renderCheckoutGoals` and `render-checkout-route` (trail-follower's explore-areas: the spots, and the planned walk as squares with a line through the spots still to reach), `render-seen-in-overworld` (nether chunks whose overworld side has been seen), `render-skip-spots` and `render-skip-route` (overworld, in trail-follower's skip modes: what the nether data holds unseen, as squares of eight by eight chunks in the colours of their own layers, and the route through it), `render-portals`, `render-phase-trails` (new: trail-finder's phase trail chunks) and `renderFlowSimulationRadius` (area-analysis's 6-chunk square round the account). `render-on-newchunks` (on) also draws the flow-free centres, counted chunks, still-flowing chunks, floor items, lava mobs and spawnless areas on chunks generated for the account. Those layers but the flow radius are part of the web map's pictures too. |
 
 ### Chat output
@@ -86,7 +87,7 @@ Each module that says anything in chat has a **Chat** settings group with a swit
 | --- | --- |
 | `highway-scan`, `trail-follower`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
 | `chunk-analysis`, `portal-skip-detector`, `auto-portal`, `hiding-spot-finder` | `log-important`, `log-debug` |
-| `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis` | `log-important` |
+| `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis`, `clear-state` | `log-important` |
 | `auto-timer` | `log-debug` |
 
 `better-auto-log` says nothing in chat: its reason is on the disconnect screen and in the game log.
@@ -386,7 +387,8 @@ main menu too.
   (`auto-timer` `sample-radius`) and `viewLock` (Meteor's Rotation). The old client's other keys --
   follow modes, areas, priorities, filters, portals, walk/travel, home dimension -- are left alone,
   listed with `log-debug`. A value of `-`, empty or `null` means "unchanged".
-- **Clears** (`/getClear`): the waiting routine and the goal, as the website says.
+- **Clears** (`/getClear`): the errand, the waiting routine and the goal, as the website says, through
+  `clear-state`.
 
 **Buttons** at the top of the module:
 
@@ -399,8 +401,7 @@ main menu too.
   and the accounts to `meteor-client-backups/<time>` with `backup-before-download` (on) -- and every
   system reloaded, as loading a profile does. That includes this module's own settings, the server
   address among them. Paths outside the allowed set, and the accounts, are refused.
-- **Clear state**: the goal and the waiting routine cleared here, and the website told
-  (`/postClear`, origin `click`) so it drops its routine list and pending goal as well.
+- **Clear state**: the same as switching `clear-state` on, with its settings.
 
 The website can ask for an upload or a download itself (`/getConfigJob`, polled with the session
 commands, at the main menu too); the result goes back to it (`/postConfigResult`). The buttons need
@@ -425,6 +426,44 @@ the module on and a server set.
   machine's file. What the server has counts like this account's own data: its chunks count as
   seen, so they write no trail goals when they arrive, and its trail goals are followed. Downloaded
   data is not sent back.
+
+### Persistent state and clear-state
+
+Meteor starts every active module over at each rejoin. What the modules that hand the account to each
+other were in the middle of is therefore kept in `highway-scan-state.json` in the game folder, and
+given back after a disconnect, a restart or a crash (`resume`, on; not when older than
+`resume-max-age-hours`, 24, nor to another account or on another server). It is written whenever one
+of them takes a step, every five seconds, and as the world is left.
+
+- After a join the modules hold still until the account is in a real world (not the login limbo) and
+  the chunks right around it have come in, a second at least and half a minute at most. Then they get
+  their state back, and chat says what was picked up.
+- `highway-scan`: the investigation or the way back it was on. `trail-follower`: status, goal, the spot
+  to come back to, the goals set aside for the run, the averaged travel direction. Not after a logoff
+  they decided on themselves, and not with the follow mode changed since.
+- `auto-regear`: carries on at its step, with the chest and the shulker box looked for where they
+  stood and the exchange as far as it had got, instead of putting down a second chest and leaving the
+  box behind. The hunt waits for it as before.
+- `auto-portal`: builds on at the same frame; walks into one already lit; switches off when the account
+  has come out in another dimension.
+- `portal-skip-detector`: the errand goes on from the dimension the account is in, with `trail-follower`
+  off until it is done and back on then. An errand waiting for a takeoff waits again.
+- `hiding-spot-finder`: goes on parking. `remote-foundation`: the website's goal and the routine waiting
+  for it, after a restart.
+- More than 512 blocks from where it was, or in another dimension, the hunts, the regear and the parking
+  start afresh; an errand is dropped when the account was carried off within a dimension, and
+  `trail-follower` goes back on.
+- After a crash Meteor only knows the switches it saved the last time a world was left. The first six
+  modules above are switched to what they were, except those switched by hand since the launch.
+
+`clear-state` clears, and switches itself off with the next tick; at the main menu it clears what waits
+in the file. `clear-errand` (on): the portal errand, `auto-portal`'s build and the parking.
+`clear-trail` (on): `highway-scan` and `trail-follower` start afresh where they are. `clear-regear`
+(off): the regear; in the middle of one its shulker box stays in the world, and chat says where.
+`clear-routine` and `clear-goal` (on): the website's, which is told so that it drops its own
+(`/postClear`). No module is switched on by it: the follower an errand had switched off stays off. With
+`adaptive-mode` (off) the errand, the routine and the goal are cleared as soon as real keyboard or mouse
+input shows somebody is there. `resume` and `adaptive-mode` work while the module is off.
 
 ### Portal skip detector
 
