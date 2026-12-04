@@ -195,8 +195,8 @@ decides; in between it flies.
 - **Supplies**: as highway-scan -- AutoRegear's needs, plus firework rockets (both flights burn them;
   put them on `regear-items` so the regear fetches them) -- with `refill-on-empty` and
   `log-off-when-unsupplied`. A regear may start in the air: AutoRegear's midair brake stops the
-  account and puts the ender chest under it. An elytra swap may not, so for that the follower first
-  glides down at pitch 30 and lands. Nothing of it in the end.
+  account and puts the ender chest under it. A worn elytra is swapped in the air for a fresh one the
+  account carries; with none left it is a shortage like any other. No regear in the end.
 - **Explore areas** (`explore-areas`, on; needs `area-analysis` on): in the nether, following the
   Recent trail, the follower goes to look at the spots worth checking out before following the trail
   on, status ExploreArea. area-analysis marks the spots -- the middle of every loaded area and every

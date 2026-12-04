@@ -141,9 +141,6 @@ public class TrailFollower extends Module {
     //how long Baritone's elytra process may stay idle before it is asked again for the same goal
     private static final int ELYTRA_RESTART_TICKS = 40;
 
-    //the glide down before an elytra swap, which must not happen in the air
-    private static final float LANDING_PITCH = 30;
-
     // General
 
     public enum FollowMode { Recent, Old, Ancient, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
@@ -1278,7 +1275,6 @@ public class TrailFollower extends Module {
         wasGliding = false;
         stuckGoal = null;
         unstuck.reset();
-        landingFor = null;
         lastRocketAt = 0;
         lastRocketCount = 99;
         shortageTicks = 0;
@@ -1416,7 +1412,6 @@ public class TrailFollower extends Module {
         fighting = false;
         quietReason = null;
         quietTicks = 0;
-        landingFor = null;
         elytraGoal = null;
 
         if (mc.player == null) return;
@@ -1613,12 +1608,6 @@ public class TrailFollower extends Module {
             portalTicks = 0;
         }
 
-        //a landing for an elytra swap has the account until it stands
-        if (landingFor != null) {
-            tickLanding();
-            return;
-        }
-
         //a walk that stands somewhere to take off from or has stopped walking is ended, and the digs
         //own the account while they last
         if (unstuck.tickBeforeDecisions()) return;
@@ -1658,7 +1647,6 @@ public class TrailFollower extends Module {
         AutoRegear regear = regear();
         if (regear != null && regear.currentlyRegearing) return false;
         if (lagPause.get() && TickRate.INSTANCE.getTimeSinceLastTick() >= 1f) return false;
-        if (landingFor != null) return false;
         return (!leaveFlightAlone && wantFlight && goal != null) || unstuck.working();
     }
 
@@ -2765,33 +2753,6 @@ public class TrailFollower extends Module {
         return mc.player.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA);
     }
 
-    //--- landing for an elytra swap ------------------------------------------------------------------------------
-
-    //what the landing is for, or null when there is none
-    private String landingFor = null;
-
-    /** The flights off, and a glide down at LANDING_PITCH until the account stands. */
-    private void tickLanding() {
-        stopFlying();
-
-        if (mc.player.isOnGround() || mc.player.isTouchingWater() || mc.player.isInLava()) {
-            chat.debug("[TrailFollower] landed for " + landingFor);
-            landingFor = null;
-            return;
-        }
-
-        if (mc.player.isGliding()) mc.player.setPitch(LANDING_PITCH);
-        quiet("gliding down to land for " + landingFor);
-    }
-
-    /** True when the account stands; else a landing starts, for what it says. */
-    private boolean onGroundFor(String what) {
-        if (mc.player.isOnGround() || !mc.player.isGliding()) return true;
-        if (landingFor == null) chat.important("[TrailFollower] landing for " + what);
-        landingFor = what;
-        return false;
-    }
-
     //--- keeping the account supplied ------------------------------------------------------------------------
 
     private int lastRocketAt = 0;
@@ -2800,8 +2761,9 @@ public class TrailFollower extends Module {
     private boolean regearTried = false;
 
     /**
-     * Rockets brought into the hotbar, a worn elytra swapped once the account stands, and when the
-     * account is short of something -- AutoRegear's regear-items, food with its regear-food, or
+     * Rockets brought into the hotbar, a worn elytra swapped for a fresh one the account carries (in
+     * the air too: using it swaps the two at once, so the glide goes on), and when the account is
+     * short of something -- AutoRegear's regear-items, food with its regear-food, or
      * firework rockets -- one regear with refill-on-empty, in the air or not (AutoRegear's midair
      * brake stops the account and puts the ender chest under it); the logoff of
      * log-off-when-unsupplied when nothing can be done. False when the tick is over.
@@ -2815,11 +2777,7 @@ public class TrailFollower extends Module {
 
         if (regear != null && regear.swapElytra.get()) {
             ItemStack worn = mc.player.getEquippedStack(EquipmentSlot.CHEST);
-            if (worn.getItem() != Items.ELYTRA || regear.wornOut(worn)) {
-                //swapped in the air the glide ends: a fall from the overworld's heights
-                if (onGroundFor("an elytra swap")) regear.swapInFreshElytra();
-                else return true;
-            }
+            if (worn.getItem() != Items.ELYTRA || regear.wornOut(worn)) regear.swapInFreshElytra();
         }
 
         //the end has no ground of the account's to regear on, and the queue's inventory is not its own
