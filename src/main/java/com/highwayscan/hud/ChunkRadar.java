@@ -182,7 +182,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> showRanges = sgGeneral.add(new BoolSetting.Builder()
         .name("show-ranges")
-        .description("Draws the ranges the hunt picks goals by. While highway-scan is on, its HW-investigate-activation-range as a circle round the account and the two edges of the scan-highway-min-angle cone about the travel direction: a trail goal counts inside the circle and outside the cone. Otherwise trail-follower's, as the web map draws them: the follow range (green) and the backtrack range (blue, dashed) -- half discs, or keep-ahead-angle sectors, ahead of the travel direction with strict-travel-dir, else circles -- the band an investigation starts from (orange) and, while investigating, max-investigate-range round the return spot (cyan) -- or in Line mode the line it follows (magenta). The ranges are drawn in full, beyond the element's square where they are wider than it; only the line is cut off at its edge.")
+        .description("Draws the ranges the hunt picks goals by. While highway-scan is on, its HW-investigate-activation-range as a circle round the account and the two edges of the scan-highway-min-angle cone about the travel direction: a trail goal counts inside the circle and outside the cone. Otherwise trail-follower's, as the web map draws them: the follow range (green) and the backtrack range (blue, dashed) as circles, the band an investigation starts from (orange) and, while investigating, max-investigate-range round the return spot (cyan) -- or in Line mode the line it follows (magenta). The ranges are drawn in full, beyond the element's square where they are wider than it; only the line is cut off at its edge.")
         .defaultValue(true)
         .build()
     );
@@ -1288,10 +1288,9 @@ public class ChunkRadar extends HudElement {
 
     /**
      * What trail-follower picks goals by, round the account, as the web map's range overlay draws it.
-     * The follow and backtrack ranges are circles, or with strict-travel-dir (and keep-ahead-angle
-     * under 180) sectors keep-ahead-angle either side of the travel direction. With use-investigate,
-     * the band an investigation starts from: further than investigate-min-angle off the heading (the
-     * travel direction with strict-travel-dir, else the view), between min-investigate-range and
+     * The follow and backtrack ranges are circles. With use-investigate, the band an investigation
+     * starts from: further than investigate-min-angle off the heading (the travel direction with
+     * strict-travel-dir, else the view), between min-investigate-range and
      * investigate-activation-range. While investigating, max-investigate-range round the return spot,
      * a circle as the follower measures it. Only for the modes that follow trail goals.
      */
@@ -1309,33 +1308,17 @@ public class ChunkRadar extends HudElement {
         boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
         double close = nether ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get();
         double backtrack = follower.maxBacktrackRange.get();
-        double travelYaw = follower.travelYaw();
-        boolean strict = follower.strictTravelDir.get();
-        double keepAhead = follower.keepAheadAngle.get();
-        boolean sectors = strict && keepAhead < 180;
 
         RangeDraw draw = new RangeDraw(renderer, originX, originY, half, scale, playerX, playerZ);
 
-        for (int i = 0; i < 2; i++) {
-            double radius = i == 0 ? close : backtrack;
-            Color color = i == 0 ? FOLLOW_RANGE_COLOR : BACKTRACK_RANGE_COLOR;
-            boolean dashed = i == 1;
-            if (radius <= 0) continue;
-
-            if (sectors) {
-                draw.arc(playerX, playerZ, radius, travelYaw - keepAhead, travelYaw + keepAhead, color, dashed);
-                draw.ray(playerX, playerZ, radius, travelYaw - keepAhead, 0, color);
-                draw.ray(playerX, playerZ, radius, travelYaw + keepAhead, 0, color);
-            } else {
-                draw.arc(playerX, playerZ, radius, 0, 360, color, dashed);
-            }
-        }
+        if (close > 0) draw.arc(playerX, playerZ, close, 0, 360, FOLLOW_RANGE_COLOR, false);
+        if (backtrack > 0) draw.arc(playerX, playerZ, backtrack, 0, 360, BACKTRACK_RANGE_COLOR, true);
 
         double minRange = Math.max(1, follower.minInvestigateRange.get());
         double activation = follower.investigateActivationRange.get();
         double minAngle = follower.investigateMinAngle.get();
         if (follower.useInvestigate.get() && mode != TrailFollower.FollowMode.Area && activation > minRange && minAngle < 180) {
-            double heading = strict ? travelYaw : mc.player.getYaw();
+            double heading = follower.strictTravelDir.get() ? follower.travelYaw() : mc.player.getYaw();
             double halfBand = 180 - minAngle;
             double back = heading + 180;
 

@@ -1155,7 +1155,8 @@ public class RemoteFoundation extends Module {
         put(s, "closeRange", inNether || !online ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get());
         put(s, "promoteRange", 0);
         put(s, "backtrackRange", follower.maxBacktrackRange.get());
-        put(s, "keepAheadAngle", follower.strictTravelDir.get() ? follower.keepAheadAngle.get() : 180);
+        //said, not left out: the web map takes a missing one for 90
+        put(s, "keepAheadAngle", 180);
         put(s, "investigateOn", follower.useInvestigate.get() && online);
         put(s, "investigateMinRange", follower.minInvestigateRange.get());
         put(s, "investigateActivationRange", follower.investigateActivationRange.get());

@@ -55,7 +55,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 /**
  * The trail follower: the old AutoStashHunt without its highway scan, which is highway-scan's now.
@@ -266,18 +265,8 @@ public class TrailFollower extends Module {
 
     public final Setting<Boolean> strictTravelDir = sgFollowing.add(new BoolSetting.Builder()
         .name("strict-travel-dir")
-        .description("Judge goals by the travel direction rather than by the way the account is looking, and pass over goals more than keep-ahead-angle off it.")
+        .description("Judge goals by the travel direction rather than by the way the account is looking.")
         .defaultValue(false)
-        .build()
-    );
-
-    public final Setting<Integer> keepAheadAngle = sgFollowing.add(new IntSetting.Builder()
-        .name("keep-ahead-angle")
-        .description("With strict-travel-dir, goals more than this many degrees off the travel direction count as behind and are not followed or flown back to. 90 is the half circle ahead, 180 all round.")
-        .defaultValue(90)
-        .range(0, 180)
-        .sliderRange(0, 180)
-        .visible(strictTravelDir::get)
         .build()
     );
 
@@ -1201,14 +1190,6 @@ public class TrailFollower extends Module {
         return strictTravelDir.get() ? travelYaw() : MathHelper.wrapDegrees(mc.player.getYaw());
     }
 
-    /** With strict-travel-dir, a goal more than keep-ahead-angle off the travel direction is behind. */
-    private boolean behindTravelDir(ChunkPos chunk) {
-        if (!strictTravelDir.get()) return false;
-        double off = Math.abs(TrailGoals.angleDiff(travelYaw(),
-            TrailGoals.yawTowards(chunk.getCenterX() - mc.player.getX(), chunk.getCenterZ() - mc.player.getZ())));
-        return off > keepAheadAngle.get();
-    }
-
     //--- activation ------------------------------------------------------------------------------------------
 
     //package-private for TrailUnstuck: a walk holds the decisions off by setting the interval counter
@@ -2040,10 +2021,6 @@ public class TrailFollower extends Module {
         return setAside.contains(chunk) || outsideInvestigateRadius(chunk);
     }
 
-    private Predicate<ChunkPos> followSkip() {
-        return chunk -> skipped(chunk) || behindTravelDir(chunk);
-    }
-
     /** The goal best in line with the heading within follow range, or for Area the one nearest the area's centre. */
     private ChunkPos closeGoal(FollowMode mode) {
         if (mode == FollowMode.Area) {
@@ -2053,7 +2030,7 @@ public class TrailFollower extends Module {
         }
 
         double averageRadius = useCloseGoalAveraging.get() ? closeGoalAverageRadius.get() * 16.0 : 0;
-        return trails().closeGoal(headingYaw(), sourceOf(mode), 0, followRange(), followSkip(), averageRadius);
+        return trails().closeGoal(headingYaw(), sourceOf(mode), 0, followRange(), this::skipped, averageRadius);
     }
 
     /** TrailUnstuck: the trail goal a stuck walk heads for -- the one best in line within follow range -- or null outside the trail modes. */
@@ -2067,7 +2044,7 @@ public class TrailFollower extends Module {
         if (mode == FollowMode.Area) {
             return trails().nearestTo(TrailGoals.Source.Recent, areaX.get(), areaZ.get(), maxBacktrackRange.get(), this::skipped);
         }
-        return trails().nearestGoal(sourceOf(mode), maxBacktrackRange.get(), followSkip());
+        return trails().nearestGoal(sourceOf(mode), maxBacktrackRange.get(), this::skipped);
     }
 
     /** A goal passed behind the account, worth turning for. */
