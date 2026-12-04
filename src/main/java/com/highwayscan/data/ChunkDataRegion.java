@@ -96,6 +96,9 @@ public class ChunkDataRegion {
     //see ChunkDataManager.markSeenInOverworld
     public ConcurrentHashMap<ChunkPosSerializable, Integer> seenInOverworld;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> susLvl;
+    //1 on the nine chunks round one with a portal in it, which are no suspicious spots and no checkout
+    //spots -- see ChunkDataManager.putPortal
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> portaled;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> indicatorWeights;
 
     /** The maps the upload to the web map carries: the ones it draws. */
@@ -271,9 +274,18 @@ public class ChunkDataRegion {
         reader.endObject();
     }
 
-    /** Whether nothing has been recorded in this region at all. */
+    /** Marks a chunk of this region as portaled, its suspicion level and checkout spot gone; true where it was not yet. */
+    public boolean markPortaled(ChunkPosSerializable chunk) {
+        boolean fresh = portaled.putIfAbsent(chunk, 1) == null;
+        susLvl.remove(chunk);
+        checkoutCandidates.replace(chunk, 1, -1);
+        return fresh;
+    }
+
+    /** Whether nothing has been recorded in this region at all; what a portal next door marks in it is no record of its own. */
     public boolean isEmpty() {
         for (Field field : MAP_FIELDS) {
+            if (field.getName().equals("portaled")) continue;
             ConcurrentHashMap<ChunkPosSerializable, Integer> map = map(field);
             if (map != null && !map.isEmpty()) return false;
         }

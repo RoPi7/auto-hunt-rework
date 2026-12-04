@@ -6,6 +6,7 @@ import com.google.gson.stream.JsonWriter;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.ChunkDataRegion;
 import com.highwayscan.data.ChunkPosSerializable;
+import com.highwayscan.data.Portaled;
 import com.highwayscan.data.RegionPos;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -145,6 +146,7 @@ public class ChunkDataManager extends Module {
         var regionList = getDimensionRegionList(dimension);
         ChunkDataRegion current = regionList.putIfAbsent(regionPos, downloaded);
         if (current != null) current.mergeFrom(downloaded);
+        Portaled.complete(current != null ? current : downloaded, regionList);
         goalDataChanged();
     }
 
@@ -198,6 +200,7 @@ public class ChunkDataManager extends Module {
         ChunkDataRegion resident = regionList.putIfAbsent(regionPos, region);
         if (resident != null) return resident;
 
+        Portaled.complete(region, regionList);
         goalDataChanged();
         return region;
     }
@@ -230,6 +233,7 @@ public class ChunkDataManager extends Module {
                 } else {
                     getDimensionRegionList(dimension).put(regionPos, loaded);
                 }
+                Portaled.complete(current != null ? current : loaded, getDimensionRegionList(dimension));
                 goalDataChanged();
             } finally {
                 loadingRegions.remove(key);
@@ -600,10 +604,26 @@ public class ChunkDataManager extends Module {
         map.apply(accessRegion(chunkPos)).put(new ChunkPosSerializable(chunkPos), val);
     }
 
-    //portals: 1 where a nether portal block was seen in the chunk
+    //portals: 1 where a nether portal block was seen in the chunk. Somebody has been there already,
+    //which explains whatever else the ground round it looks like: the nine chunks are portaled, which
+    //trail-follower's SkipNew can go by, and nothing in them is a suspicious spot or a checkout spot
     public void putPortal(ChunkPos chunkPos, int val) {
         write(chunkPos, r -> r.portals, val);
         regionChanged(chunkPos);
+        if (val <= 0) return;
+
+        int r = Portaled.RADIUS;
+        for (int x = -r; x <= r; x++) {
+            for (int z = -r; z <= r; z++) {
+                ChunkPos around = new ChunkPos(chunkPos.x + x, chunkPos.z + z);
+                if (accessRegion(around).markPortaled(new ChunkPosSerializable(around))) regionChanged(around);
+            }
+        }
+    }
+
+    /** Whether there is a portal in or beside this chunk. */
+    public boolean portaled(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.portaled, 0) == 1;
     }
 
     public int getPortal(ChunkPos chunkPos) {
@@ -627,19 +647,6 @@ public class ChunkDataManager extends Module {
         }
 
         return found;
-    }
-
-    //how near a portal stops a chunk counting as very suspicious: the nine chunks round it
-    public static final int PORTAL_SUS_CLEARANCE = 1;
-
-    /** Whether there is a portal in or beside this chunk. */
-    public boolean nextToAPortal(ChunkPos chunkPos) {
-        for (int x = -PORTAL_SUS_CLEARANCE; x <= PORTAL_SUS_CLEARANCE; x++) {
-            for (int z = -PORTAL_SUS_CLEARANCE; z <= PORTAL_SUS_CLEARANCE; z++) {
-                if (getPortal(new ChunkPos(chunkPos.x + x, chunkPos.z + z)) > 0) return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -937,7 +944,7 @@ public class ChunkDataManager extends Module {
     }
 
     public void putSusLvlValue(ChunkPos chunkPos, double level) {
-        if (dismissed(chunkPos)) return;
+        if (dismissed(chunkPos) || portaled(chunkPos)) return;
         write(chunkPos, r -> r.susLvl, (int) Math.round(level * 100));
     }
 
@@ -953,11 +960,12 @@ public class ChunkDataManager extends Module {
     /**
      * A spot worth checking out for trail-follower's explore-areas (1), or one seen or ruled out
      * (-1). Nothing new is collected on 1.12 ground while ignore-on-1d12 is on, nor on ground seen in
-     * the overworld; taking a spot off always goes through, or old ones would stay on the map for good.
+     * the overworld or beside a portal; taking a spot off always goes through, or old ones would stay
+     * on the map for good.
      */
     public void putCheckoutCandidate(ChunkPos chunkPos, int val) {
         if (val > 0) {
-            if (dismissed(chunkPos)) return;
+            if (dismissed(chunkPos) || portaled(chunkPos)) return;
             TrailFollower follower = TrailFollower.get();
             if (follower != null && follower.ignoreAreasOn1d12.get() && oldTerrain(chunkPos)) return;
         }

@@ -5,7 +5,8 @@ package com.highwayscan.data;
  * so nobody asking starts a region load. The chunk radar colours by it and the skip modes sort by it,
  * which is what makes the chunks they cluster the ones the radar shows in that colour.
  *
- * A chunk seen in the overworld has no level at all, whatever is stored for it.
+ * A chunk seen in the overworld has no level at all, whatever is stored for it; for a portaled one
+ * none is stored.
  *
  * @param threshold what a chunk of a ring has to be over for the ring to count
  * @param radius    a ring's radius, 0 for no ring, diamond whether it is one or a square, weight what it adds
@@ -65,15 +66,5 @@ public record SusLevels(double threshold, int radius, boolean diamond, int weigh
     public static boolean oldTerrain(ChunkDataRegion region, ChunkPosSerializable chunk) {
         int age = region.terrainAge.getOrDefault(chunk, -1);
         return age == 0 || age == 1;
-    }
-
-    /** A portal within clearance chunks of this one, asked of the region's own map. */
-    public static boolean nextToAPortal(ChunkDataRegion region, ChunkPosSerializable chunk, int clearance) {
-        for (int x = -clearance; x <= clearance; x++) {
-            for (int z = -clearance; z <= clearance; z++) {
-                if (region.portals.getOrDefault(new ChunkPosSerializable(chunk.x + x, chunk.z + z), -1) > 0) return true;
-            }
-        }
-        return false;
     }
 }

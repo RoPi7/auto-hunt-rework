@@ -648,22 +648,22 @@ public class PortalSkipDetector extends Module {
     //=== the suspicion level =================================================================================
 
     /**
-     * Writes a chunk's suspicion level. Reported, the level indicators react to it -- not on a
-     * chunk in or beside a portal for the very and extreme levels: a portal is somebody having been
-     * here already, which explains everything a high level is built from -- and the rings around it
-     * are asked whether this level closed one. A chunk seen in the overworld gets no level.
+     * Writes a chunk's suspicion level. Reported, the level indicators react to it, and the rings
+     * around it are asked whether this level closed one. A chunk seen in the overworld gets no level,
+     * nor does one in or beside a portal: a portal is somebody having been here already, which
+     * explains everything a level is built from.
      */
     public void putSusLvl(ChunkPos chunkPos, double val, boolean report) {
         ChunkDataManager chunkData = chunkData();
-        if (chunkData.dismissed(chunkPos)) return;
+        if (chunkData.dismissed(chunkPos) || chunkData.portaled(chunkPos)) return;
         chunkData.putSusLvlValue(chunkPos, val);
 
         //a mark rather than a measurement: it counts towards the rings but answers for nothing
         if (!report) return;
 
-        if (enabled(Indicator.ExtremelyHighSusLvl) && val > extremelyHighSusLvlThresh.get() && !chunkData.nextToAPortal(chunkPos)) {
+        if (enabled(Indicator.ExtremelyHighSusLvl) && val > extremelyHighSusLvlThresh.get()) {
             pingOrDc(Indicator.ExtremelyHighSusLvl, "Extremely suspicious spot found", chunkPos);
-        } else if (enabled(Indicator.VeryHighSusLvl) && val > veryHighSusLvlThresh.get() && !chunkData.nextToAPortal(chunkPos)) {
+        } else if (enabled(Indicator.VeryHighSusLvl) && val > veryHighSusLvlThresh.get()) {
             pingOrDc(Indicator.VeryHighSusLvl, "Very suspicious spot found", chunkPos);
         } else if (enabled(Indicator.HighSusLvl) && val > highSusLvlThresh.get()) {
             pingOrDc(Indicator.HighSusLvl, "Somewhat suspicious spot found", chunkPos);
@@ -679,7 +679,7 @@ public class PortalSkipDetector extends Module {
      */
     public void markSuspicious(ChunkPos chunkPos, String why) {
         double level = highSusLvlThresh.get() + 1;
-        if (chunkData().getSusLvl(chunkPos) >= level) return;
+        if (chunkData().portaled(chunkPos) || chunkData().getSusLvl(chunkPos) >= level) return;
 
         putSusLvl(chunkPos, level, false);
         HighwayScanAddon.LOG.info("PortalSkipDetector: {} marked suspicious -- {}", chunkPos, why);
@@ -691,7 +691,7 @@ public class PortalSkipDetector extends Module {
      */
     public void markVerySuspicious(ChunkPos chunkPos, String why) {
         double threshold = veryHighSusLvlThresh.get();
-        if (chunkData().getSusLvl(chunkPos) > threshold) return;
+        if (chunkData().portaled(chunkPos) || chunkData().getSusLvl(chunkPos) > threshold) return;
 
         putSusLvl(chunkPos, threshold + 1, false);
         HighwayScanAddon.LOG.info("PortalSkipDetector: {} marked very suspicious -- {}", chunkPos, why);
@@ -702,7 +702,7 @@ public class PortalSkipDetector extends Module {
      * reported, so the level's own indicator answers for it. A chunk already past it is left alone.
      */
     public void markAtLevel(ChunkPos chunkPos, int threshold, String why) {
-        if (chunkData().getSusLvl(chunkPos) > threshold) return;
+        if (chunkData().portaled(chunkPos) || chunkData().getSusLvl(chunkPos) > threshold) return;
 
         HighwayScanAddon.LOG.info("PortalSkipDetector: {} marked past level {} -- {}", chunkPos, threshold, why);
         putSusLvl(chunkPos, threshold + 1, true);
@@ -714,6 +714,7 @@ public class PortalSkipDetector extends Module {
      */
     public void addIndicatorWeight(ChunkPos chunkPos, int weight, String indicator) {
         ChunkDataManager chunkData = chunkData();
+        if (chunkData.portaled(chunkPos)) return;
         chunkData.putIndicatorWeight(chunkPos, chunkData.getIndicatorWeight(chunkPos) + weight);
 
         double level = Math.max(0, chunkData.getSusLvl(chunkPos)) + weight;
@@ -799,7 +800,7 @@ public class PortalSkipDetector extends Module {
         for (int x = -radius; x <= radius; x++) {
             for (int z = -radius; z <= radius; z++) {
                 ChunkPos middle = new ChunkPos(chunkPos.x + x, chunkPos.z + z);
-                if (chunkData.nextToAPortal(middle)) continue;
+                if (chunkData.portaled(middle)) continue;
 
                 //the wider one first: it is the stronger reading
                 int closed = 0;

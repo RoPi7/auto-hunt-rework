@@ -122,7 +122,7 @@ public class ChunkAnalysis extends Module {
 
     private final Setting<Boolean> filterPortalSusSpots = sgDeep.add(new BoolSetting.Builder()
         .name("filterPortalSusSpots")
-        .description("Rule out the spots worth checking out (trail-follower's explore-areas) within two chunks of a nether portal: a portal is somebody having been there already, which explains the area.")
+        .description("Rule out the spots worth checking out (trail-follower's explore-areas) within two chunks of a nether portal, not only in the nine chunks round it, which never have any: a portal is somebody having been there already, which explains the area.")
         .defaultValue(false)
         .build()
     );

@@ -31,7 +31,7 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  * Trail-follower's skip modes: the overworld flown over what the nether data says is worth a look.
  *
  * Every nether chunk is a cell of eight by eight overworld chunks. What a cell holds is read from the
- * nether regions -- its suspicion level, a checkout spot, a trail centre -- and says two things: whether
+ * nether regions -- its suspicion level, a checkout spot, a portal, a trail centre -- and says two things: whether
  * it is a target, which the cluster switches decide, and what it costs to fly over on the way between
  * two clusters, which the weights decide. {@link SkipPlanner} makes the route of that, off the client
  * thread, and {@link SkipRoute} flies it. A cell seen in the overworld is neither any more.
@@ -42,7 +42,7 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  */
 public final class SkipFlight {
     /** What a cell can hold, the most telling first; the radar draws a cell in the first one's colour. */
-    public enum Kind { VeryHighSus, HighSus, NormalSus, Checkout, Area1d12, TrailCenter, TrailCenter1d12, ThinTrailCenter }
+    public enum Kind { VeryHighSus, HighSus, NormalSus, Checkout, Portaled, Area1d12, TrailCenter, TrailCenter1d12, ThinTrailCenter }
 
     /** A cell worth something to the last plan, and the first thing it holds. */
     public record KindCell(Cell cell, Kind kind) {
@@ -232,6 +232,7 @@ public final class SkipFlight {
             if (f.clusterHighSus.get()) targets.add(Kind.HighSus);
             if (f.clusterNormalSus.get()) targets.add(Kind.NormalSus);
             if (f.clusterCheckouts.get()) targets.add(Kind.Checkout);
+            if (f.clusterPortaled.get()) targets.add(Kind.Portaled);
             if (f.clusterTrailCenters.get()) targets.add(Kind.TrailCenter);
             if (f.clusterThinTrailCenters.get()) targets.add(Kind.ThinTrailCenter);
         }
@@ -243,6 +244,7 @@ public final class SkipFlight {
                 case HighSus -> f.weightHighSus.get();
                 case NormalSus -> f.weightNormalSus.get();
                 case Checkout -> f.weightCheckouts.get();
+                case Portaled -> f.weightPortaled.get();
                 case TrailCenter, TrailCenter1d12 -> f.weightTrailCenters.get();
                 case ThinTrailCenter -> f.weightThinTrailCenters.get();
             });
@@ -381,6 +383,7 @@ public final class SkipFlight {
         void read(ChunkDataRegion region, Params p) {
             addAll(region.trailCenters, Kind.TrailCenter);
             addAll(region.thinTrailCentersR2, Kind.ThinTrailCenter);
+            addAll(region.portaled, Kind.Portaled);
 
             region.checkoutCandidates.forEach((chunk, value) -> {
                 if (value == 1 && (p.checkoutsOn1d12() || !SusLevels.oldTerrain(region, chunk))) add(chunk, Kind.Checkout);
@@ -391,8 +394,7 @@ public final class SkipFlight {
                 if (Double.isNaN(level)) continue;
                 level += p.rings().surroundingWeight(region, chunk);
 
-                //as the radar colours them: in or beside a portal nothing reads very suspicious
-                if (level > p.veryHigh() && !SusLevels.nextToAPortal(region, chunk, ChunkDataManager.PORTAL_SUS_CLEARANCE)) add(chunk, Kind.VeryHighSus);
+                if (level > p.veryHigh()) add(chunk, Kind.VeryHighSus);
                 else if (level > p.high()) add(chunk, Kind.HighSus);
                 else if (level > p.normal()) add(chunk, Kind.NormalSus);
             }

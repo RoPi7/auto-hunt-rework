@@ -496,7 +496,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderSusLvl = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-sus-lvl")
-        .description("Shows portal-skip-detector's suspicion level: the chunk's own level, stretched for how spawnless its ground is (terrainMobWeight), plus the weight of the closed rings round it, in six colours by the five thresholds. A chunk in or beside a portal is never drawn very or extremely suspicious.")
+        .description("Shows portal-skip-detector's suspicion level: the chunk's own level, stretched for how spawnless its ground is (terrainMobWeight), plus the weight of the closed rings round it, in six colours by the five thresholds. A chunk in or beside a portal has none.")
         .defaultValue(true)
         .build()
     );
@@ -658,6 +658,13 @@ public class ChunkRadar extends HudElement {
     private final Setting<Boolean> renderPortals = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-portals")
         .description("Shows chunks with a nether portal in them.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderPortaled = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-portaled")
+        .description("Shows the portaled chunks: the nine round a chunk with a portal in it. Not where their overworld side has been seen.")
         .defaultValue(true)
         .build()
     );
@@ -912,6 +919,13 @@ public class ChunkRadar extends HudElement {
         .name("portal-color")
         .description("Color of chunks with a portal in them.")
         .defaultValue(new SettingColor(255, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> portaledColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("portaled-color")
+        .description("Color of the portaled chunks.")
+        .defaultValue(new SettingColor(190, 90, 255, 140))
         .build()
     );
 
@@ -1200,6 +1214,7 @@ public class ChunkRadar extends HudElement {
             case HighSus -> mediumSusColor.get();
             case NormalSus -> somewhatSusColor.get();
             case Checkout -> checkoutGoalColor.get();
+            case Portaled -> portaledColor.get();
             case Area1d12 -> d12SusAreaCenterColor.get();
             case TrailCenter -> trailCenterColor.get();
             case TrailCenter1d12 -> trailCenterColor1d12.get();
@@ -1673,8 +1688,8 @@ public class ChunkRadar extends HudElement {
                     + levels.surroundingWeight(region, chunkPos);
 
                 Color c;
-                if (v > extremeSusThreshold.get() && !nextToAPortal(region, chunkPos)) c = extreme;
-                else if (v > verySusThreshold.get() && !nextToAPortal(region, chunkPos)) c = very;
+                if (v > extremeSusThreshold.get()) c = extreme;
+                else if (v > verySusThreshold.get()) c = very;
                 else if (v > mediumSusThreshold.get()) c = medium;
                 else if (v > somewhatSusThreshold.get()) c = somewhat;
                 else if (v > notSusThreshold.get()) c = not;
@@ -1702,6 +1717,13 @@ public class ChunkRadar extends HudElement {
             Color col = checkoutGoalColor.get();
             for (Map.Entry<ChunkPosSerializable, Integer> entry : region.checkoutCandidates.entrySet()) {
                 if (entry.getValue() == 1 && !region.seenInOverworld.containsKey(entry.getKey())) p.quad(entry.getKey(), col);
+            }
+        }
+
+        if (renderPortaled.get()) {
+            Color col = portaledColor.get();
+            for (ChunkPosSerializable chunk : region.portaled.keySet()) {
+                if (!region.seenInOverworld.containsKey(chunk)) p.quad(chunk, col);
             }
         }
 
@@ -1752,10 +1774,6 @@ public class ChunkRadar extends HudElement {
     private SusLevels susLevels() {
         PortalSkipDetector detector = PortalSkipDetector.get();
         return detector == null ? new SusLevels(0, 0, false, 0, 0, false, 0) : detector.ringsOver(somewhatSusThreshold.get());
-    }
-
-    private boolean nextToAPortal(ChunkDataRegion region, ChunkPosSerializable chunkPos) {
-        return SusLevels.nextToAPortal(region, chunkPos, ChunkDataManager.PORTAL_SUS_CLEARANCE);
     }
 
     private void emitHuntLayers(Pass p, HighwayScan hunt) {
