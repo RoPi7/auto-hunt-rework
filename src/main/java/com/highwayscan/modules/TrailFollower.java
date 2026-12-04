@@ -1586,11 +1586,14 @@ public class TrailFollower extends Module {
     //whether the decision just made wants the account in the air; Passive leaves the flight alone
     private boolean wantFlight = false;
     private boolean leaveFlightAlone = false;
+    //a goal let go with the next one not picked yet: no reason to end a glide, which would start over
+    private boolean betweenGoals = false;
 
     private void decide() {
         intervalCounter = 0;
         wantFlight = true;
         leaveFlightAlone = false;
+        betweenGoals = false;
         skipDriving = false;
 
         FollowMode mode = currentMode();
@@ -1633,6 +1636,12 @@ public class TrailFollower extends Module {
         }
 
         if (goal == null && status != Status.Lost) wantFlight = false;
+
+        //the next goal is picked with the next tick rather than an interval later
+        if (goal == null && status == Status.Following && followsTrail(mode)) {
+            betweenGoals = true;
+            intervalCounter = scanInterval.get();
+        }
     }
 
     //the goal TrailUnstuck sent an account stuck in the air to -- midair-stuck-blocks along the
@@ -2551,6 +2560,7 @@ public class TrailFollower extends Module {
         if (leaveFlightAlone) return;
 
         if (!wantFlight || goal == null) {
+            if (betweenGoals && !inNether() && mc.player.isGliding()) return;
             stopFlying();
             return;
         }

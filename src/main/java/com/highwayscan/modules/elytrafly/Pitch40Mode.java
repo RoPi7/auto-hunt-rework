@@ -6,12 +6,18 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Util;
+import net.minecraft.util.math.MathHelper;
 
 /**
  * Pitch40, the overworld's glide: a sawtooth between pitch40-lower-bounds and pitch40-upper-bounds.
  * Down at pitch-down until soar-below, then flattened to pitch-soar; at the lower bound up at
  * pitch-up, with one rocket per climb above rocket-at and a rocket every 45 ticks while below
  * emergency-rocket. The pitch is eased towards each target by pitch40-rotate-speed a tick.
+ *
+ * A climb that tops out below soar-below is flattened to pitch-soar from above as well. The old mode
+ * only ever lowered the nose to it from a dive, so such a climb kept its nose up all the way down:
+ * stalled, with no speed to make height from at the bottom, and the next climb ended the same way.
  *
  * The yaw is not touched: whoever flies the account steers it (the trail follower turns it to its
  * goal). Not gliding, the mode takes off on its own -- a jump from the ground, the elytra opened on
@@ -34,6 +40,7 @@ public class Pitch40Mode {
     private boolean rocketDone = false;
     private int tick = 0;
     private int lastRocket = NEVER;
+    private long lastRocketAt = 0;   //in milliseconds, for a restart: the ticks stand still while the mode is off
     private int lastJump = NEVER;
     private int lastOpen = NEVER;
 
@@ -44,14 +51,16 @@ public class Pitch40Mode {
 
     public void onActivate() {
         tick = 0;
-        lastRocket = NEVER;
         lastJump = NEVER;
         lastOpen = NEVER;
-        rocketDone = false;
 
-        //above the upper bound the sawtooth starts with the dive, anywhere lower with the climb
-        pitchingDown = mc.player != null && mc.player.getY() >= elytraFly.pitch40upperBounds.get();
-        pitch = pitchingDown ? elytraFly.pitchDown.get() : elytraFly.pitchUp.get();
+        //switched off and on again in the air, the rocket just used still counts
+        rocketDone = Util.getMeasuringTimeMs() - lastRocketAt < EMERGENCY_ROCKET_TICKS * 50L;
+        lastRocket = rocketDone ? 0 : NEVER;
+
+        //the glide is taken over as it is, its pitch included: down to the lower bound first, from below it up
+        pitchingDown = mc.player != null && mc.player.getY() > elytraFly.pitch40lowerBounds.get();
+        pitch = mc.player == null ? 0 : MathHelper.clamp(mc.player.getPitch(), elytraFly.pitchUp.get(), elytraFly.pitchDown.get());
     }
 
     public void onDeactivate() {
@@ -86,10 +95,13 @@ public class Pitch40Mode {
             //diving: towards pitch-down
             if (mc.player.getPitch() < elytraFly.pitchDown.get()) pitch += speed;
             if (pitch > elytraFly.pitchDown.get()) pitch = elytraFly.pitchDown.get();
-        } else {
+        } else if (pitch > elytraFly.pitchSoar.get()) {
             //low in the dive: flattened to pitch-soar
-            if (mc.player.getPitch() > elytraFly.pitchSoar.get()) pitch -= speed;
-            if (pitch < elytraFly.pitchSoar.get()) pitch = elytraFly.pitchSoar.get();
+            pitch = Math.max(elytraFly.pitchSoar.get(), pitch - speed);
+        } else if (mc.player.getVelocity().y <= 0) {
+            //a climb that ended below soar-below. While it still rises the nose stays up: the upper
+            //bound is passed early in the climb, not at its top
+            pitch = Math.min(elytraFly.pitchSoar.get(), pitch + speed);
         }
 
         if (!pitchingDown && y > elytraFly.rocketAt.get() && !rocketDone) {
@@ -135,12 +147,16 @@ public class Pitch40Mode {
     /** A rocket from the hotbar or the offhand; none there, none used. */
     private void useRocket() {
         lastRocket = tick;
+        lastRocketAt = Util.getMeasuringTimeMs();
 
         FindItemResult rockets = InvUtils.findInHotbar(Items.FIREWORK_ROCKET);
         if (!rockets.found()) {
             elytraFly.chat().debug("[ElytraFly] Pitch40: a rocket was due, but there is none in the hotbar");
             return;
         }
+
+        elytraFly.chat().debug(String.format("[ElytraFly] Pitch40: rocket at y %.1f, pitch %.0f, %.2f blocks a tick, %.2f of them up",
+            mc.player.getY(), pitch, mc.player.getVelocity().length(), mc.player.getVelocity().y));
 
         if (rockets.isOffhand()) {
             mc.interactionManager.interactItem(mc.player, Hand.OFF_HAND);
