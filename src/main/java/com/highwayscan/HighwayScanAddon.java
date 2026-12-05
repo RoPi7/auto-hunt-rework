@@ -4,6 +4,7 @@ import com.highwayscan.hud.ChunkRadar;
 import com.highwayscan.modules.AnchorAlert;
 import com.highwayscan.modules.AreaAnalysis;
 import com.highwayscan.modules.AutoPortal;
+import com.highwayscan.modules.BlackBox;
 import com.highwayscan.modules.EntityAnalysis;
 import com.highwayscan.modules.HidingSpotFinder;
 import com.highwayscan.modules.Indicators;
@@ -76,6 +77,7 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new HidingSpotFinder());
         Modules.get().add(new RemoteFoundation());
         Modules.get().add(new ClearState());
+        Modules.get().add(new BlackBox());
 
         Hud.get().register(ChunkRadar.INFO);
 

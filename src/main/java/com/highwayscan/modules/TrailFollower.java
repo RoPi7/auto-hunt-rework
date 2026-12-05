@@ -1058,6 +1058,13 @@ public class TrailFollower extends Module {
 
     // Companion modules
 
+    public final Setting<Boolean> toggleBlackBox = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-black-box")
+        .description("Switch the addon's black-box on with the follower: the trace in the debug folder, and a dump of the situation when a module logs the account off.")
+        .defaultValue(true)
+        .build()
+    );
+
     public final Setting<Boolean> toggleBetterAutoLog = sgCompanions.add(new BoolSetting.Builder()
         .name("toggle-better-auto-log")
         .description("Switch the addon's better-auto-log on with the follower: the logoff on low health, totems and players, once nobody has touched the keyboard or mouse for a minute.")
@@ -1531,6 +1538,7 @@ public class TrailFollower extends Module {
 
     private void armCompanionModules() {
         arm(BetterAutoLog.class, toggleBetterAutoLog);
+        arm(BlackBox.class, toggleBlackBox);
         arm(AutoTotem.class, toggleAutoTotem);
         arm(AutoEat.class, toggleAutoEat);
         arm(AutoGap.class, toggleAutoGap);

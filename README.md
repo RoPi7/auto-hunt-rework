@@ -64,7 +64,7 @@ passes. See below.
 | `portal-skip-detector` | The old indicators' suspicion levels, mob counts, areas, terrain readings, combinations and portal check. See below. |
 | `indicators` | Logs off or chimes (`LogOff`, `Ping`, `Ignore`) on `suspicious-item`, `sus-particle`, `mobs-below` and `sus-entity`, with the old lists and threshold; `adaptive-mode` and `deactivateOnHighway` as in the old indicators. Adds no weight and knows no suspicion level. The readings come from `entity-analysis`, which it switches on. |
 | `trail-finder` | The old indicators' Portals & Trails group: `unlinked-portal` (with `unlinkedPortalRadius`), `portal`, `phase-trail`, `unfollowed-old-trail` (a 1.12 goal written on ground nobody had loaded since 1.19, at most once a minute) and the unwired `new-trail`, each `LogOff`, `Ping` or `Ignore`, with `adaptive-mode` and `deactivateOnHighway`. Its readings come from chunk-analysis's deep pass (the portals, and the edge scan for phase trails, see Phase trails). |
-| `stash-alert` | Storage blocks in a chunk as it arrives (chests, barrels, the rest; mansions passed over), groups of `entityChestEntities`, `log-on-stash`. Also the chest minecarts, scanned by the module itself whenever it is on: `minecart-in-nether` and `stacked-minecarts` (5 or more in a chunk), each `LogOff`, `Ping` or `Ignore`, and `ping-sus-minecarts`, a toast for a minecart pushed off the middle of its block. |
+| `stash-alert` | Storage blocks in a chunk as it arrives (chests, barrels, the rest; mansions passed over), groups of `entityChestEntities`, `log-on-stash`. Also the chest minecarts, scanned by the module itself whenever it is on: `minecart-in-nether` and `stacked-minecarts` (2 or more chest minecarts within a block of the first one seen, that one included; a stack alerts once), each `LogOff` (the default), `Ping` or `Ignore`, and `ping-sus-minecarts`, a toast for a minecart pushed off the middle of its block. |
 | `area-analysis` | The old area analysis: trail centres, thin ones (the diamond of thirteen chunks around a chunk old rather than the whole 5x5, nether) and 1.12 ones (and `trail-center-goals`, recent goals on them), packet, flow, 1.12 and spawnless areas, unusual chunk patterns, `log-on-1-12-area`, `log-on-sus-area`, `ping-sus-spots`, the combinations and the suspicion level for `portal-skip-detector`. Driven by `chunk-analysis` at the end of its tick. |
 | `entity-analysis` | The old entity analysis: weighs and counts the mobs in chunks not yet within 60 blocks, spreads the counts over `mob-cons-radius`, keeps floor items and the positions of `position-relevant-entities`, mobs in lava, high striders, odd nether entities and rockets, and hands items, particles, deep mobs and suspicious entities to `indicators`. |
 | `hiding-spot-finder` | Parks and logs off where nothing is likely to come looking: once the chunk underfoot is a spawnless area (area-analysis), the account at least `border-distance` blocks inside it, no still-flowing chunk within `unfinished-radius` (diamond or square, `shape`) and none on the account's own trail within `trail-unfinished-radius`, it stops flying (trail-follower, both elytra flies and Baritone off), brakes midair, places a block two below its feet (obsidian first; never falling blocks, beds, TNT, shulkers or chests), waits up to `settle-ticks` to land on it and logs off as `[HidingSpotFinder]`, switching itself off. `stop-the-hunt` leaves trail-follower off afterwards. Switches `chunk-analysis` and `area-analysis` on. The own trail is chunk-data-manager's: the diamond of chunks within 2 of every chunk the account enters, kept in the region files. |
@@ -73,6 +73,7 @@ passes. See below.
 | `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. With `on-nearing-wall` (on) it also slows down while gliding at a wall: from ten ticks before the hit on, down to a quarter of full speed, and back up over one second once the wall is out of the way. |
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
 | `remote-foundation` | The addon's one connection to the web map server, and the one place the other modules go for anything remote: the player-state heartbeat, the website's connect/disconnect/restart commands, the session upkeep of an unattended client, and every module's logoff message. See below. |
+| `black-box` | The old flight recorder, without its shutdown and its resume: a trace in `debug/trace.log`, and a dump of the situation with the `HARDSTUCK.json` flag when a module logs the account off or a test condition fails. Switched on with `highway-scan` and `trail-follower` (`toggle-black-box`). See below. |
 | `clear-state` | A button: clears what the modules are in the middle of and switches itself off. Also holds the settings of what is kept across a disconnect. See below. |
 | HUD `chunk-radar` | `main-chunk-radar` marks the one radar (of several on the HUD) whose colours draw the region pictures uploaded to the web map. Terrain age, old/new chunks, the three kinds of trail goals (and, over the 1.12 ones in `unfollowed-1-12-goal-color`, those of the unfollowed 1.12 trail), the hunt's goal and return area, the highway network, the account and its travel direction, and (`show-ranges`, on) the ranges the hunt picks goals by. While `highway-scan` is on: its investigate activation range as a circle round the account with the edges of the min-angle cone as lines. Otherwise `trail-follower`'s, as the web map draws them (all of these in full, beyond the element's square where they are wider than it): the follow range (green) and the backtrack range (blue, dashed) as circles, the band an investigation starts from (orange: further than `investigate-min-angle` off the heading, between `min-investigate-range` and `investigate-activation-range`), and while investigating `max-investigate-range` round the return spot (cyan); in Line mode, the line it follows instead, cut off at the element's edge (magenta: line-from to line-to, or the eight rays out of line-from). `render-nether-in-overworld` (on) draws the nether's chunks under the overworld's map: every layer switched on, each nether chunk eight by eight overworld chunks large and darkened, the overworld's own chunks thinned to 70% so it shows under them; not in the web map's pictures. The Analysis group brings back the old radar's layers for the deep analysis, with the old names, defaults and colours (Analysis colors): `render-spawnless-gap` (nether; opacity by gap, its own colours above `spawn-gap-threshold` and on 1.12 ground), `render-own-trail` (off by default), `render-trail-centers` and `render-thin-trail-centers` (nether) and `render-trail-centers-1-12`, `render-flow-area-centers`, `render-packet-area-centers`, `render-phase-trails` (the chunks a phase trail was found in, half as opaque once flown over) and `render-phase-predictions` (the ones it is predicted to run through, until flown over), `render-seen-maxdist` (chunks entity-analysis has counted), `render-mob-halo` (spread mob counts, three level colours), `render-mobs`, `render-unfinished-chunks`, `render-sus-lvl` (six colours by five thresholds, the level stretched by `terrainMobWeight` and raised by portal-skip-detector's closed rings, none on portaled chunks), `renderFloorItems`, `renderOnLavaEntities`, `render-1-12-area-centers`, `render-spawnless-areas`, and in the Other group, off by default with each colour under its layer, `render-cave-disturbances` and one layer per suspicious reading (`render-sus-air-low`, `render-sus-air-high`, `render-mob-clusters`, `render-high-striders`, `render-unusual-entities`, `render-rockets`, `render-shifted-minecarts`, `render-stacked-minecarts`, each kept in a region map of its own -- they shared one before, and old files' shared map is skipped on reading), `renderCheckoutGoals` and `render-checkout-route` (trail-follower's explore-areas: the spots, and the planned walk as squares with a line through the spots still to reach), `render-seen-in-overworld` (nether chunks whose overworld side has been seen), `render-skip-spots` and `render-skip-route` (overworld, in trail-follower's skip modes: what the nether data holds unseen, as squares of eight by eight chunks in the colours of their own layers, and the route through it), `render-portals`, `render-portaled` (the nine chunks round a portal), `render-phase-trails` (new: trail-finder's phase trail chunks) and `renderFlowSimulationRadius` (area-analysis's 6-chunk square round the account). `render-on-newchunks` (on) also draws the flow-free centres, counted chunks, still-flowing chunks, floor items, lava mobs and spawnless areas on chunks generated for the account. Those layers but the flow radius are part of the web map's pictures too. |
 
@@ -87,7 +88,7 @@ Each module that says anything in chat has a **Chat** settings group with a swit
 | --- | --- |
 | `highway-scan`, `trail-follower`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
 | `chunk-analysis`, `portal-skip-detector`, `auto-portal`, `hiding-spot-finder` | `log-important`, `log-debug` |
-| `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis`, `clear-state` | `log-important` |
+| `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis`, `clear-state`, `black-box` | `log-important` |
 | `auto-timer` | `log-debug` |
 
 `better-auto-log` says nothing in chat: its reason is on the disconnect screen and in the game log.
@@ -195,7 +196,7 @@ decides; in between it flies.
   with the account -- is held and flown to (status Backtracking) instead of moving on; got no nearer
   to in `backtrack-timeout-seconds`, one `midair-stuck-blocks` further along the line is, once. If all of that still covers less than the `hardstuck-guard`'s distances in
   `short-window-minutes` / `long-window-minutes`, the account logs off (the old black box's guard,
-  without its dumps or shutdown).
+  without its shutdown; `black-box` dumps the situation for it like for any logoff).
 - **Lava**: the lava escape (below) has the account while it runs: Pitch40 goes off, the stuck
   handling drops what it had going and the follower stands aside, then carries on from wherever the
   escape left it.
@@ -584,6 +585,40 @@ while `advancedEdgeAnalysis` is on (the default), whatever else is on.
 
 Unlike in the old addon, a find does not turn the chunk's terrain age into 1.12: that kept
 `trail-finder`'s `phase-trail` from ever answering to the advanced scan.
+
+### Black box
+
+`black-box` keeps what an unattended run did in the game folder's `debug` folder. It runs in the
+menus too, so a client sitting at a disconnect screen is still traced.
+
+- **trace.log**: the prefixed chat lines (`trace-chat`, on), the account's position every
+  `trace-position-seconds` (5), the joins and leaves, and a line whenever the modules' state changes:
+  trail-follower's status, mode and goal, highway-scan's status and goal, the website's goal, the
+  regear, auto-portal's phase, the lava escape, the portal errand, the flight mode, Baritone's process
+  and goal, and the player's state (flying, lava, water, riding, dimension). Over 50 MB it is moved to
+  `trace.1.log` at the next start.
+- **stuck-<time>.json.gz**, written with `logoff-trips` (on) when a module logs the account off
+  through `remote-foundation` (better-auto-log, coord-log, the follower and its hardstuck guard, the
+  hunt, the regear, a find; a disconnect or restart from the website is not one), before the
+  disconnect so the world is still there: the player (position, motion, health, inventory, armour,
+  offhand, effects), every addon module and every active Meteor module with its settings, the addon
+  modules' own fields, Baritone's state, the chunk data's maps for the chunks within
+  `chunk-data-radius-chunks` (12), the entities and the blocks within `dump-radius-chunks` (3) and
+  `dump-y-range` (40) of the account -- palette-indexed and run-length encoded per chunk, with the
+  block entities -- and the last 4000 trace lines. Dumps older than `keep-dumps-days` (7) and beyond
+  `keep-dumps-max` (99) are deleted.
+- **HARDSTUCK.json**, beside each dump: the reason, the account, the server, the position and the
+  paths of the dump, the trace and the game log. Nothing here waits on it or stops the client.
+- **test-condition.json** (`test-conditions`, on): a check written by whoever is fixing a problem,
+  run once a second in a real world -- `startWhen`, `expect`, `never` and `withinSeconds`, each
+  condition an AND of `minY`, `maxY`, `dimension`, `near`, `farFrom`, `moduleActive` (+`active`),
+  `followStatus` (trail-follower's while on, else highway-scan's), `onHighway`, `onGround`,
+  `movedAtLeast`, `traceContains` and `baritoneInControl`. Passing renames it to
+  `test-condition.passed.json`; failing to `test-condition.failed.json`, with a dump and the flag.
+
+Not ported: the old box's client shutdown (`shutdown-on-trip`, `shutdown-on-logoff`, a test's
+`shutdownOnFail`) and its `resume.json`, which `PersistentState` covers. The hardstuck guard is
+trail-follower's.
 
 ### Chunk data files
 

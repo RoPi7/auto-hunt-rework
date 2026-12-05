@@ -424,6 +424,8 @@ public class RemoteFoundation extends Module {
     public void logOff(String who, String why) {
         String text = "[" + who + "] " + why;
         noteLogoff(text);
+        //before the disconnect, while the dump can still read the world around the account
+        BlackBox.noteLogoff(text);
 
         MinecraftClient mc = MinecraftClient.getInstance();
 

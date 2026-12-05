@@ -620,7 +620,7 @@ public class ChunkRadar extends HudElement {
             case UnusualEntity -> "entities the nether does not have of itself (entity-analysis)";
             case Rocket -> "other players' firework rockets (entity-analysis, mark-rockets)";
             case ShiftedMinecart -> "chest minecarts pushed off the middle of their block (stash-alert)";
-            case StackedMinecarts -> "five or more chest minecarts stacked in one chunk (stash-alert)";
+            case StackedMinecarts -> "two or more chest minecarts stacked within a block of each other (stash-alert)";
         };
     }
 

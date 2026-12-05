@@ -288,6 +288,13 @@ public class HighwayScan extends Module {
 
     // Companion modules
 
+    public final Setting<Boolean> toggleBlackBox = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-black-box")
+        .description("Switch the addon's black-box on with the hunt: the trace in the debug folder, and a dump of the situation when a module logs the account off.")
+        .defaultValue(true)
+        .build()
+    );
+
     public final Setting<Boolean> toggleAutoLog = sgCompanions.add(new BoolSetting.Builder()
         .name("toggle-auto-log")
         .description("Switch Meteor's AutoLog on with the hunt: the logoff on low health, totem pops and players in range.")
@@ -654,6 +661,7 @@ public class HighwayScan extends Module {
     /** Switches on the modules the hunt relies on running alongside it. */
     private void armCompanionModules() {
         arm(AutoLog.class, toggleAutoLog);
+        arm(BlackBox.class, toggleBlackBox);
         arm(AutoTotem.class, toggleAutoTotem);
         arm(AutoEat.class, toggleAutoEat);
         arm(AutoGap.class, toggleAutoGap);

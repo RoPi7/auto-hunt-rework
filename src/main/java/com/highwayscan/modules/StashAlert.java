@@ -52,8 +52,8 @@ import java.util.Set;
 
 /**
  * Alerts on stashes: a chunk with enough chests, barrels or other storage in it as it arrives, a
- * group of entities that carry chests, and chest minecarts -- one in the nether, several stacked in
- * one chunk, one standing off the middle of its block where somebody pushed it. The minecarts are
+ * group of entities that carry chests, and chest minecarts -- one in the nether, two or more stacked
+ * within a block of each other, one standing off the middle of its block where somebody pushed it. The minecarts are
  * this module's own reading: it scans for them whenever it is on, nothing else needs to be.
  */
 public class StashAlert extends Module {
@@ -62,8 +62,9 @@ public class StashAlert extends Module {
 
     private final ChatLog chat = ChatLog.importantOnly(this);
 
-    //minecarts stacked in one chunk before the stack is called suspicious
-    private static final int MINECART_PING_MINIMUM = 5;
+    //chest minecarts within STACK_RADIUS blocks of a minecart, that one included, before they are a stack
+    private static final int STACK_MINIMUM = 2;
+    private static final double STACK_RADIUS = 1.0;
 
     private static final Direction[] SEARCH_DIRS = {Direction.EAST, Direction.NORTH, Direction.WEST, Direction.SOUTH, Direction.UP};
 
@@ -150,15 +151,15 @@ public class StashAlert extends Module {
 
     public final Setting<Alert> stackedMinecarts = sgMinecarts.add(new EnumSetting.Builder<Alert>()
         .name("stacked-minecarts")
-        .description(MINECART_PING_MINIMUM + " or more chest minecarts in one chunk." + Reactions.ALERT_HELP)
-        .defaultValue(Alert.Ignore)
+        .description(STACK_MINIMUM + " or more chest minecarts within a block of a chest minecart, that one included." + Reactions.ALERT_HELP)
+        .defaultValue(Alert.LogOff)
         .build()
     );
 
     public final Setting<Alert> minecartInNether = sgMinecarts.add(new EnumSetting.Builder<Alert>()
         .name("minecart-in-nether")
         .description("A chest minecart in the nether." + Reactions.ALERT_HELP)
-        .defaultValue(Alert.Ignore)
+        .defaultValue(Alert.LogOff)
         .build()
     );
 
@@ -189,9 +190,9 @@ public class StashAlert extends Module {
     //chunks the entity-chest check has already alerted for: that count is rebuilt every tick
     private final Set<ChunkPos> alertedEntityChunks = new HashSet<>();
 
-    //chest minecarts already looked at, by entity id, and how many each chunk has
+    //chest minecarts already looked at, and the ones already counted in a stack, by entity id
     private final Set<Integer> seenMinecarts = new HashSet<>();
-    private final Map<ChunkPos, Integer> minecartsPerChunk = new HashMap<>();
+    private final Set<Integer> stackedIds = new HashSet<>();
     private Dimension lastDimension = null;
 
     @Override
@@ -199,7 +200,7 @@ public class StashAlert extends Module {
         load();
         alertedEntityChunks.clear();
         seenMinecarts.clear();
-        minecartsPerChunk.clear();
+        stackedIds.clear();
         lastDimension = null;
     }
 
@@ -207,14 +208,13 @@ public class StashAlert extends Module {
     private void onChunkData(ChunkDataEvent event) {
         ChunkPos pos = event.chunk().getPos();
 
-        //entity ids restart in a new dimension, and the counts are keyed by chunk alone
+        //entity ids restart in a new dimension
         Dimension dimension = PlayerUtils.getDimension();
         if (dimension != lastDimension) {
             lastDimension = dimension;
             seenMinecarts.clear();
-            minecartsPerChunk.clear();
+            stackedIds.clear();
         }
-        minecartsPerChunk.put(pos, 0);
 
         if (stashFound) return;
 
@@ -284,8 +284,6 @@ public class StashAlert extends Module {
 
         if (PlayerUtils.getDimension() == Dimension.Nether) react(minecartInNether.get(), "Chest minecart in the nether", chunk);
 
-        int minecarts = minecartsPerChunk.merge(chunk, 1, Integer::sum);
-
         //off the middle of its block: pushed there, unless flowing water did it
         double offsetX = entity.getX() % 1;
         double offsetZ = entity.getZ() % 1;
@@ -302,9 +300,19 @@ public class StashAlert extends Module {
             }
         }
 
-        if (minecarts >= MINECART_PING_MINIMUM) {
-            chat.important("[StashAlert] suspicious stacked minecarts: " + minecarts + " at " + chunk);
-            Modules.get().get(ChunkDataManager.class).putMark(ChunkDataManager.Mark.StackedMinecarts, chunk, minecarts);
+        //the chest minecarts within a block of this one, it included; a stack is alerted once, by
+        //whichever of its minecarts is seen first
+        if (stackedIds.contains(entity.getId())) return;
+
+        List<Entity> stack = new ArrayList<>();
+        for (Entity other : mc.world.getEntities()) {
+            if (other.getType() == EntityType.CHEST_MINECART && other.squaredDistanceTo(entity) <= STACK_RADIUS * STACK_RADIUS) stack.add(other);
+        }
+
+        if (stack.size() >= STACK_MINIMUM) {
+            for (Entity member : stack) stackedIds.add(member.getId());
+            chat.important("[StashAlert] suspicious stacked minecarts: " + stack.size() + " at " + block.toShortString());
+            Modules.get().get(ChunkDataManager.class).putMark(ChunkDataManager.Mark.StackedMinecarts, chunk, stack.size());
             react(stackedMinecarts.get(), "Stacked minecarts found", chunk);
         }
     }

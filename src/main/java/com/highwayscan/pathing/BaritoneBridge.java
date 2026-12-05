@@ -214,6 +214,58 @@ final class BaritoneBridge {
         }
     }
 
+    //--- the black box ---
+
+    static String inControl() {
+        return baritone().getPathingControlManager().mostRecentInControl().map(baritone.api.process.IBaritoneProcess::displayName).orElse("-");
+    }
+
+    static String goalText() {
+        Goal goal = baritone().getPathingBehavior().getGoal();
+        return goal == null ? "" : goal.toString();
+    }
+
+    static com.google.gson.JsonObject state() {
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        IBaritone b = baritone();
+
+        o.addProperty("loaded", true);
+        o.addProperty("inControl", b.getPathingControlManager().mostRecentInControl().map(baritone.api.process.IBaritoneProcess::displayName).orElse(null));
+        o.addProperty("mostRecentCommand", b.getPathingControlManager().mostRecentCommand().map(c -> c.commandType + " " + c.goal).orElse(null));
+        o.addProperty("goal", String.valueOf(b.getPathingBehavior().getGoal()));
+        o.addProperty("isPathing", b.getPathingBehavior().isPathing());
+        o.addProperty("estimatedTicksToGoal", b.getPathingBehavior().estimatedTicksToGoal().map(Math::round).orElse(null));
+
+        baritone.api.pathing.path.IPathExecutor current = b.getPathingBehavior().getCurrent();
+        if (current != null && current.getPath() != null) {
+            baritone.api.pathing.calc.IPath path = current.getPath();
+            com.google.gson.JsonObject p = new com.google.gson.JsonObject();
+            p.addProperty("length", path.length());
+            p.addProperty("position", current.getPosition());
+            p.addProperty("src", String.valueOf(path.getSrc()));
+            p.addProperty("dest", String.valueOf(path.getDest()));
+            o.add("currentPath", p);
+        } else {
+            o.add("currentPath", com.google.gson.JsonNull.INSTANCE);
+        }
+
+        o.addProperty("nextPathQueued", b.getPathingBehavior().getNext() != null);
+        o.addProperty("customGoal", String.valueOf(b.getCustomGoalProcess().getGoal()));
+        o.addProperty("customGoalActive", b.getCustomGoalProcess().isActive());
+        o.addProperty("mineActive", b.getMineProcess().isActive());
+        o.addProperty("elytraActive", b.getElytraProcess().isActive());
+        o.addProperty("getToBlockActive", b.getGetToBlockProcess().isActive());
+
+        try {
+            BlockPos dest = b.getElytraProcess().currentDestination();
+            o.addProperty("elytraDestination", dest == null ? null : dest.toShortString());
+        } catch (Throwable t) {
+            o.addProperty("elytraDestination", "<" + t.getClass().getSimpleName() + ">");
+        }
+
+        return o;
+    }
+
     //--- lava escape ---
 
     static boolean goalActive() {

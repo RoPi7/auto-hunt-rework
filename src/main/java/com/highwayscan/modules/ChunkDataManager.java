@@ -768,7 +768,7 @@ public class ChunkDataManager extends Module {
         Rocket(r -> r.rockets),
         //chest minecarts pushed off the middle of their block (stash-alert)
         ShiftedMinecart(r -> r.shiftedMinecarts),
-        //chest minecarts stacked five or more in the chunk: how many (stash-alert)
+        //chest minecarts stacked two or more within a block of each other: how many (stash-alert)
         StackedMinecarts(r -> r.stackedMinecarts);
 
         final Function<ChunkDataRegion, ConcurrentHashMap<ChunkPosSerializable, Integer>> map;

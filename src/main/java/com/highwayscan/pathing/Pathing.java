@@ -176,4 +176,24 @@ public final class Pathing {
     public static java.util.List<BlockPos> pathAhead(int max) {
         return available() ? BaritoneBridge.pathAhead(max) : java.util.List.of();
     }
+
+    //--- the black box ---
+
+    /** The name of the Baritone process in control, "-" with none or without Baritone. */
+    public static String inControl() {
+        return available() ? BaritoneBridge.inControl() : "-";
+    }
+
+    /** Baritone's goal as text, "" with none or without Baritone. */
+    public static String goalText() {
+        return available() ? BaritoneBridge.goalText() : "";
+    }
+
+    /** Baritone's state for a black-box dump: processes, goal, path. */
+    public static com.google.gson.JsonObject state() {
+        if (available()) return BaritoneBridge.state();
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("loaded", false);
+        return o;
+    }
 }
