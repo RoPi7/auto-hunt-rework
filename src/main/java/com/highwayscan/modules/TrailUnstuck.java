@@ -66,6 +66,9 @@ final class TrailUnstuck {
 
     /** Back to the start: run on activation, deactivation and a world change. */
     void reset() {
+        lastMidairStuckAt = null;
+        lastMidairStuckTick = Integer.MIN_VALUE / 2;
+        walkOnceLanded = false;
         stuckTimer = 0;
         stuckStack = 1;
         prevPos = null;
@@ -305,12 +308,46 @@ final class TrailUnstuck {
         if (TrailFollower.followsTrail(f.currentMode())) f.status = TrailFollower.Status.Backtracking;
     }
 
+    //where and when the last stuck-in-the-air goal was handed out, and how near and how soon another
+    //one counts as the same spot again
+    private BlockPos lastMidairStuckAt = null;
+    private int lastMidairStuckTick = Integer.MIN_VALUE / 2;
+    private static final double MIDAIR_REPEAT_BLOCKS = 96;
+    private static final int MIDAIR_REPEAT_TICKS = 20 * 180;
+    //landing for it: on the ground, the walk towards the goal is taken first, not the same takeoff
+    private boolean walkOnceLanded = false;
+
     /**
      * Stuck in the air: somewhere else to be. Everything else is about ground, and an account
      * hovering, circling or caught under a ceiling has nothing under it to dig and nowhere to walk. So
      * midair-stuck-blocks along the travel direction, flown to as a backtrack.
+     *
+     * Not twice from the same spot in the nether. The goal along the travel direction from where the
+     * account still is is the same goal again, and a flight Baritone could not plan there the first
+     * time ("Failed to compute next segment", circling the end of what it did plan) it cannot plan the
+     * second time either. The landing after a streak of those (checkSegmentFailures) never came: every
+     * goal handed out here asks for the flight afresh, which quiets Baritone for longer than a streak
+     * survives. So the second time the flight is called off and held off till the account has landed,
+     * and the ground's stuck handling -- a walk to somewhere to take off from -- gets its turn.
      */
     private boolean midairStuckGoal() {
+        BlockPos here = mc.player.getBlockPos();
+        boolean again = lastMidairStuckAt != null && tick() - lastMidairStuckTick < MIDAIR_REPEAT_TICKS
+            && Math.hypot(here.getX() - lastMidairStuckAt.getX(), here.getZ() - lastMidairStuckAt.getZ()) < MIDAIR_REPEAT_BLOCKS;
+
+        if (again && inNether() && mc.player.isGliding()) {
+            chat.important("[TrailFollower] stuck in the air at the same spot again -- landing to take off from the ground");
+            Pathing.cancel();
+            f.elytraHeldTillLanded = true;
+            walkOnceLanded = true;
+            lastMidairStuckAt = null;
+            restartStuckMeasures();
+            return true;
+        }
+
+        lastMidairStuckAt = here;
+        lastMidairStuckTick = tick();
+
         ChunkPos away = alongTravelDir();
 
         chat.important("[TrailFollower] stuck in the air -- backtracking to " + away + ", "
@@ -1877,6 +1914,16 @@ final class TrailUnstuck {
      * held off till it lands, so the walk gets its turn from the ground.
      */
     void checkSegmentFailures() {
+        //landed after being stuck in the air at the same spot twice: from the ground, somewhere else
+        if (walkOnceLanded && mc.player.isOnGround()) {
+            if (walking || startWalkingNextTick || anyDigRunning() || gapEscapeTicks > 0) return;
+            walkOnceLanded = false;
+            forgetSegmentFailures();
+            chat.important("[TrailFollower] landed -- walking towards " + escapeTowards() + " to take off from somewhere else");
+            startWalkTowardsGoal();
+            return;
+        }
+
         int seconds = f.segmentFailWalkSeconds.get();
         if (seconds <= 0 || segmentFailFirstTick < 0) return;
 

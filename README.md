@@ -183,7 +183,9 @@ decides; in between it flies.
   soft stuck (status Stuck; the next decision follows afresh), nine short -- or less than
   `long-stuck-dist` over `long-stuck-interval` checks -- a hard stuck. Then a checkout spot being
   explored is given up and marked suspicious; otherwise an account in the air is sent
-  `midair-stuck-blocks` along the travel direction, one high up in the nether (`dig-down-above-y`)
+  `midair-stuck-blocks` along the travel direction -- in the nether stuck in the air again within 96
+  blocks of that within three minutes, it lands instead and walks towards the goal from the ground,
+  since the goal from the same spot is the same one Baritone could not plan before -- one high up in the nether (`dig-down-above-y`)
   digs down into the open space below it, one with Baritone's path within `dig-to-path-range` digs
   onto it, and failing those it walks to a spot within `unstuck-spot-chunks` with `unstuck-headroom`,
   open ground round it and room to glide -- or towards the goal when there is none -- for up to
