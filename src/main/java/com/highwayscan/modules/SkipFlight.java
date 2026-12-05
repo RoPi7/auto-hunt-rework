@@ -273,11 +273,13 @@ public final class SkipFlight {
         int forRoute = generation;
         Set<Cell> leaveOut = new HashSet<>(setAside);
         if (append) leaveOut.addAll(route.covered());
+        //the filter as it stands now: a trailing bound moves every tick, which is no reason to plan afresh
+        TrailFollower.FilterBounds bounds = f.filterBounds();
 
         MeteorExecutor.execute(() -> {
             Result made;
             try {
-                made = plan(p, regions, from, leaveOut, append, forRoute);
+                made = plan(p, regions, from, leaveOut, bounds, append, forRoute);
             } catch (RuntimeException e) {
                 HighwayScanAddon.LOG.error("TrailFollower: planning the skip route failed", e);
                 made = new Result(forRoute, append, new Plan(List.of(), Set.of(), 0, p.pathGap()), List.of());
@@ -363,6 +365,7 @@ public final class SkipFlight {
 
         probing = true;
         Set<Cell> leaveOut = new HashSet<>(setAside);
+        TrailFollower.FilterBounds bounds = f.filterBounds();
 
         MeteorExecutor.execute(() -> {
             try {
@@ -375,7 +378,7 @@ public final class SkipFlight {
                     for (int x = from.x() - p.range(); x <= from.x() + p.range(); x++) {
                         if ((kinds.at(x, z) & targetBits) == 0) continue;
                         Cell cell = new Cell(x, z);
-                        if (leaveOut.contains(cell)) continue;
+                        if (leaveOut.contains(cell) || filtered(bounds, cell)) continue;
                         double distance = Math.hypot(x - from.x(), z - from.z());
                         if (distance < best) {
                             best = distance;
@@ -400,7 +403,13 @@ public final class SkipFlight {
     }
 
     /** The nether data in range read into cells, and the route over them. Off the client thread; the regions' maps are concurrent. */
-    private static Result plan(Params p, List<ChunkDataRegion> regions, Cell from, Set<Cell> leaveOut, boolean append, int generation) {
+    /** Whether a cell lies outside trail-follower's filter, tested at its middle in overworld blocks. */
+    private static boolean filtered(TrailFollower.FilterBounds bounds, Cell cell) {
+        int half = SkipRoute.CELL_BLOCKS / 2;
+        return bounds != null && bounds.outside(cell.x() * SkipRoute.CELL_BLOCKS + half, cell.z() * SkipRoute.CELL_BLOCKS + half);
+    }
+
+    private static Result plan(Params p, List<ChunkDataRegion> regions, Cell from, Set<Cell> leaveOut, TrailFollower.FilterBounds bounds, boolean append, int generation) {
         Kinds kinds = read(p, regions, from);
 
         int targetBits = targetBits(p);
@@ -414,7 +423,7 @@ public final class SkipFlight {
 
                 Cell cell = new Cell(x, z);
                 found.add(new KindCell(cell, Kind.values()[Integer.numberOfTrailingZeros(here)]));
-                if ((here & targetBits) != 0 && !leaveOut.contains(cell)) targets.add(cell);
+                if ((here & targetBits) != 0 && !leaveOut.contains(cell) && !filtered(bounds, cell)) targets.add(cell);
             }
         }
 

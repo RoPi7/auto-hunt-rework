@@ -861,6 +861,8 @@ public class RemoteFoundation extends Module {
         goalDimension = PlayerUtils.getDimension();
         boolean logOffOnArrival = Boolean.TRUE.equals(routine.logOff);
         String armed = BetterAutoLog.get().armForGoal(x, z, logOffOnArrival);
+        TrailFollower follower = TrailFollower.get();
+        if (follower != null) follower.anchorFilterOn(x, z);
         pendingRoutine = policy.equals("now") ? null : routine;
         if (policy.equals("now")) applyRoutine(routine, "goal settings");
 
@@ -1204,11 +1206,11 @@ public class RemoteFoundation extends Module {
         put(s, "walking", online && Pathing.busy());
         put(s, "playerGoalX", goal == null ? "null" : String.valueOf(goal.x));
         put(s, "playerGoalZ", goal == null ? "null" : String.valueOf(goal.z));
-        put(s, "useFilter", false);
-        put(s, "filterNorth", -30_000_000);
-        put(s, "filterEast", 30_000_000);
-        put(s, "filterSouth", 30_000_000);
-        put(s, "filterWest", -30_000_000);
+        put(s, "useFilter", follower.useFilter.get());
+        put(s, "filterNorth", follower.filterNorth.get());
+        put(s, "filterEast", follower.filterEast.get());
+        put(s, "filterSouth", follower.filterSouth.get());
+        put(s, "filterWest", follower.filterWest.get());
         put(s, "currentMode", online ? follower.currentMode().name() : follower.netherFollowMode.get().name());
         put(s, "travelDirYaw", travelYaw);
         put(s, "closeRange", inNether || !online ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get());

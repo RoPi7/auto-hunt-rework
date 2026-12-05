@@ -604,6 +604,10 @@ public class PortalSkipDetector extends Module {
 
         ChunkPos spot = where != null ? where : (mc.player != null ? mc.player.getChunkPos() : null);
 
+        //a chunk the indicator names outside trail-follower's filter: not weighed, marked or reacted to;
+        //a reading at the account's own position stands whatever the filter says about where it is
+        if (TrailFollower.filteredOut("PortalSkipDetector", status, where)) return;
+
         //ground seen in the overworld is no suspicious spot any more, whatever fires at it
         if (spot != null && chunkData().dismissed(spot)) return;
 

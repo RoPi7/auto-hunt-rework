@@ -151,6 +151,7 @@ public class TrailFinder extends Module {
     public void pingOrDc(Indicator indicator, String status, ChunkPos where) {
         Alert reaction = reaction(indicator);
         if (reaction == Alert.Ignore) return;
+        if (TrailFollower.filteredOut("TrailFinder", status, where)) return;
 
         String text = status + (where != null ? " at " + where : "");
 

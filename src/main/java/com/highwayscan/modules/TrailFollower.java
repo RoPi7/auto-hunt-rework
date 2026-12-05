@@ -94,6 +94,7 @@ public class TrailFollower extends Module {
     public final SettingGroup sgSkip = settings.createGroup("Skip");
     public final SettingGroup sgArea = settings.createGroup("Player goal, area, spiral, grid");
     public final SettingGroup sgLine = settings.createGroup("Line");
+    public final SettingGroup sgFilter = settings.createGroup("Filter");
     public final SettingGroup sgPriority = settings.createGroup("Priority");
     public final SettingGroup sgStuck = settings.createGroup("Stuck handling");
     public final SettingGroup sgSupplies = settings.createGroup("Supplies");
@@ -726,6 +727,117 @@ public class TrailFollower extends Module {
         .defaultValue(8)
         .min(1)
         .sliderRange(1, 64)
+        .build()
+    );
+
+    // Filter
+
+    public final Setting<Boolean> useFilter = sgFilter.add(new BoolSetting.Builder()
+        .name("use-filter")
+        .description("Keep the follower inside the bounds below: no trail goal, area goal, checkout spot or skip target outside them is picked, and portal-skip-detector, indicators and trail-finder do not react to a chunk outside them. Off, the bounds do nothing, whatever they say.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<Integer> filterNorth = sgFilter.add(new IntSetting.Builder()
+        .name("filter-north")
+        .description("Goals north of this Z coordinate (more negative) are filtered out.")
+        .defaultValue(-30_000_000)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Integer> filterEast = sgFilter.add(new IntSetting.Builder()
+        .name("filter-east")
+        .description("Goals east of this X coordinate (more positive) are filtered out.")
+        .defaultValue(30_000_000)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Integer> filterSouth = sgFilter.add(new IntSetting.Builder()
+        .name("filter-south")
+        .description("Goals south of this Z coordinate (more positive) are filtered out.")
+        .defaultValue(30_000_000)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Integer> filterWest = sgFilter.add(new IntSetting.Builder()
+        .name("filter-west")
+        .description("Goals west of this X coordinate (more negative) are filtered out.")
+        .defaultValue(-30_000_000)
+        .sliderRange(-30_000_000, 30_000_000)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterNorth = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-north")
+        .description("Keep filter-north trailing-filter-offset blocks north of the account: it follows south, never back north.")
+        .defaultValue(false)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterEast = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-east")
+        .description("Keep filter-east trailing-filter-offset blocks east of the account: it follows west, never back east.")
+        .defaultValue(false)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterSouth = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-south")
+        .description("Keep filter-south trailing-filter-offset blocks south of the account: it follows north, never back south.")
+        .defaultValue(false)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterWest = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-west")
+        .description("Keep filter-west trailing-filter-offset blocks west of the account: it follows east, never back west.")
+        .defaultValue(false)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterOverworld = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-in-overworld")
+        .description("Let the bounds trail while the account is in the Overworld. The bounds are plain block coordinates for every dimension, so one dragged along in the nether lands eight times too close in the overworld: switch off the dimensions the account only passes through.")
+        .defaultValue(true)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterNether = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-in-nether")
+        .description("Let the bounds trail while the account is in the Nether. The bounds are plain block coordinates for every dimension, so one dragged along in the nether lands eight times too close in the overworld: switch off the dimensions the account only passes through.")
+        .defaultValue(true)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Boolean> trailingFilterEnd = sgFilter.add(new BoolSetting.Builder()
+        .name("trailing-filter-in-end")
+        .description("Let the bounds trail while the account is in the End. The bounds are plain block coordinates for every dimension, so one dragged along in the nether lands eight times too close in the overworld: switch off the dimensions the account only passes through.")
+        .defaultValue(true)
+        .visible(useFilter::get)
+        .build()
+    );
+
+    public final Setting<Integer> trailingFilterOffset = sgFilter.add(new IntSetting.Builder()
+        .name("trailing-filter-offset")
+        .description("How far behind the account, in blocks, a trailing bound is kept.")
+        .defaultValue(2000)
+        .min(0)
+        .sliderMax(20_000)
+        .visible(useFilter::get)
         .build()
     );
 
@@ -1635,6 +1747,8 @@ public class TrailFollower extends Module {
             return;
         }
 
+        if (!HighwayScan.inEndLoginLimbo()) trailFilter();
+
         modeBefore = currentMode();
 
         //The lava escape has the account: its keys, its Baritone, its elytra, its hotbar slots. The
@@ -1968,6 +2082,108 @@ public class TrailFollower extends Module {
         return Math.abs(a.x - b.x) <= 1 && Math.abs(a.z - b.z) <= 1;
     }
 
+    //--- the filter ------------------------------------------------------------------------------------------
+
+    /** The filter's bounds as they stand, in blocks; null with use-filter off. */
+    public record FilterBounds(int west, int east, int north, int south) {
+        public boolean outside(int blockX, int blockZ) {
+            return blockX > east || blockX < west || blockZ < north || blockZ > south;
+        }
+    }
+
+    public FilterBounds filterBounds() {
+        return useFilter.get() ? new FilterBounds(filterWest.get(), filterEast.get(), filterNorth.get(), filterSouth.get()) : null;
+    }
+
+    /** Whether a chunk of the account's dimension lies outside the filter, tested at its first block; never with use-filter off. */
+    public boolean filtered(ChunkPos chunk) {
+        FilterBounds bounds = filterBounds();
+        return bounds != null && bounds.outside(chunk.getStartX(), chunk.getStartZ());
+    }
+
+    //when a filtered chunk an indicator fired at was last said in chat, wall-clock
+    private long filteredSaidAtMs = 0;
+
+    /**
+     * For portal-skip-detector, indicators and trail-finder: whether a chunk an indicator names lies
+     * outside the filter, so nothing is weighed, marked, chimed or logged off over -- what the follower
+     * is told not to go for is nothing to react to either. Said in chat at most once every half minute.
+     */
+    public static boolean filteredOut(String who, String status, ChunkPos where) {
+        TrailFollower follower = get();
+        if (where == null || follower == null || !follower.filtered(where)) return false;
+
+        HighwayScanAddon.LOG.info("{}: {} at {} is outside trail-follower's filter -- ignored", who, status, where);
+        long now = System.currentTimeMillis();
+        if (now - follower.filteredSaidAtMs > 30_000) {
+            follower.filteredSaidAtMs = now;
+            follower.chat.important("[" + who + "] " + status + " at " + where + " is outside trail-follower's filter -- ignored");
+        }
+        return true;
+    }
+
+    private boolean trailingFilterHere() {
+        return switch (PlayerUtils.getDimension()) {
+            case Overworld -> trailingFilterOverworld.get();
+            case Nether -> trailingFilterNether.get();
+            case End -> trailingFilterEnd.get();
+        };
+    }
+
+    //the website's goal the trailing bounds are anchored on while it stands -- see anchorFilterOn()
+    private BlockPos filterAnchor = null;
+
+    /**
+     * Every tick: the bounds set to trail are kept trailing-filter-offset blocks behind the account,
+     * and only ever move towards it, so the band between them only narrows -- ground already covered
+     * stops yielding goals to turn back to. While the website's goal stands they trail that goal
+     * instead, which anchorFilterOn() has just let back in. Only with use-filter on, so switching it
+     * on later starts from the bounds as they were set.
+     */
+    private void trailFilter() {
+        if (!useFilter.get() || !trailingFilterHere()) return;
+
+        int x = (int) Math.floor(mc.player.getX());
+        int z = (int) Math.floor(mc.player.getZ());
+        if (filterAnchor != null && RemoteFoundation.get().remoteGoal() != null) {
+            x = filterAnchor.getX();
+            z = filterAnchor.getZ();
+        } else {
+            filterAnchor = null;
+        }
+
+        int offset = trailingFilterOffset.get();
+        //north and west are the low ends of their axes and only ever go up; south and east only come down
+        if (trailingFilterNorth.get() && z - offset > filterNorth.get()) filterNorth.set(z - offset);
+        if (trailingFilterSouth.get() && z + offset < filterSouth.get()) filterSouth.set(z + offset);
+        if (trailingFilterWest.get() && x - offset > filterWest.get()) filterWest.set(x - offset);
+        if (trailingFilterEast.get() && x + offset < filterEast.get()) filterEast.set(x + offset);
+    }
+
+    /**
+     * A goal from the website: the trailing bounds moved as if the account already stood there,
+     * backwards included -- a bound only ever creeps towards the account, so a goal behind one could
+     * not be reached until somebody moved it by hand, and a goal far ahead says the ground between is
+     * done with. They stay anchored on the goal until it is reached or dropped. Bounds not set to
+     * trail are left alone.
+     */
+    public void anchorFilterOn(int x, int z) {
+        filterAnchor = new BlockPos(x, 0, z);
+        if (!useFilter.get() || (mc.world != null && !trailingFilterHere())) return;
+
+        int offset = trailingFilterOffset.get();
+        List<String> moved = new ArrayList<>();
+        if (trailingFilterNorth.get() && filterNorth.get() != z - offset) { filterNorth.set(z - offset); moved.add("north " + (z - offset)); }
+        if (trailingFilterSouth.get() && filterSouth.get() != z + offset) { filterSouth.set(z + offset); moved.add("south " + (z + offset)); }
+        if (trailingFilterWest.get() && filterWest.get() != x - offset) { filterWest.set(x - offset); moved.add("west " + (x - offset)); }
+        if (trailingFilterEast.get() && filterEast.get() != x + offset) { filterEast.set(x + offset); moved.add("east " + (x + offset)); }
+
+        if (!moved.isEmpty()) {
+            chat.important("[TrailFollower] trailing filter moved to the website's goal " + x + " " + z + ": " + String.join(", ", moved));
+            HighwayScanAddon.LOG.info("TrailFollower: trailing filter anchored on the website's goal {} {}: {}", x, z, String.join(", ", moved));
+        }
+    }
+
     //--- the skip modes --------------------------------------------------------------------------------------
 
     //whether the goal is a step of the skip route, which moves on between the decisions
@@ -2140,7 +2356,7 @@ public class TrailFollower extends Module {
     }
 
     private boolean isCheckoutSpot(ChunkPos chunk) {
-        if (chunk == null || chunkData().getCheckoutCandidate(chunk) != 1) return false;
+        if (chunk == null || chunkData().getCheckoutCandidate(chunk) != 1 || filtered(chunk)) return false;
         return !(ignoreAreasOn1d12.get() && chunkData().oldTerrain(chunk));
     }
 
@@ -2340,7 +2556,7 @@ public class TrailFollower extends Module {
 
     //the skips every pick shares: goals set aside, and the investigate radius while one is under way
     boolean skipped(ChunkPos chunk) {
-        return setAside.contains(chunk) || outsideInvestigateRadius(chunk);
+        return setAside.contains(chunk) || outsideInvestigateRadius(chunk) || filtered(chunk);
     }
 
     /** The goal best in line with the heading within follow range, or for Area the one nearest the area's centre. */

@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.highwayscan.modules.AutoTimer;
 import com.highwayscan.modules.HighwayScan;
+import com.highwayscan.modules.TrailFollower;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.utils.Heading;
 import meteordevelopment.meteorclient.systems.modules.Module;
@@ -23,8 +24,9 @@ import java.util.Set;
  *
  * Only what this addon has is applied: the hunt on or off, the flight on or off, the view, whether
  * trails are investigated, the travel direction (snapped to the nearest highway heading), the
- * auto-timer's radius and the view lock. Every other key the old client knew -- follow modes, areas,
- * priorities, filters, portals, walking, travelling -- is listed in {@link #ignored} and left alone.
+ * auto-timer's radius, the view lock and trail-follower's use-filter. Every other key the old client
+ * knew -- follow modes, areas, priorities, portals, walking, travelling -- is listed in
+ * {@link #ignored} and left alone.
  * logOff is the goal's business (better-auto-log's coord-log armed for the arrival), not applied here.
  */
 public final class RemoteRoutine {
@@ -38,6 +40,7 @@ public final class RemoteRoutine {
     public Double travelDirYawNether;
     public Double travelDirYawOverworld;
     public Integer autoTimerRadius;
+    public Boolean useFilter;
     public String routineId;
 
     /** What this was parsed from, for a routine that waits across a restart. */
@@ -85,6 +88,7 @@ public final class RemoteRoutine {
                     case "travelDirYawNeInput" -> r.travelDirYawNether = Double.parseDouble(value);
                     case "travelDirYawOwInput" -> r.travelDirYawOverworld = Double.parseDouble(value);
                     case "autoTimerRadiusInput" -> r.autoTimerRadius = Integer.parseInt(value);
+                    case "useFilterInput" -> r.useFilter = Boolean.parseBoolean(value);
                     case "routineId" -> r.routineId = value;
                     default -> r.ignored.add(key + "=" + value);
                 }
@@ -99,7 +103,7 @@ public final class RemoteRoutine {
     /** Whether anything here changes a setting or a module. */
     public boolean empty() {
         return activate == null && elytraFly == null && useInvestigate == null && viewLock == null && pitch == null
-            && yaw == null && travelDirYawNether == null && travelDirYawOverworld == null && autoTimerRadius == null;
+            && yaw == null && travelDirYawNether == null && travelDirYawOverworld == null && autoTimerRadius == null && useFilter == null;
     }
 
     /**
@@ -126,6 +130,12 @@ public final class RemoteRoutine {
             AutoTimer timer = Modules.get().get(AutoTimer.class);
             timer.sampleRadius.set(Math.max(1, autoTimerRadius));
             done.add("auto-timer radius " + timer.sampleRadius.get());
+        }
+
+        if (useFilter != null) {
+            TrailFollower follower = Modules.get().get(TrailFollower.class);
+            follower.useFilter.set(useFilter);
+            done.add("trail-follower use-filter " + useFilter);
         }
 
         if (pitch != null && mc.player != null) {

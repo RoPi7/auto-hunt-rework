@@ -248,6 +248,18 @@ decides; in between it flies.
     planned afresh when the skip settings change, the account is more than 768 blocks off it, or it got
     no nearer to a stop for `backtrack-timeout-seconds`, which leaves that stop out for the run. With
     nothing left in range `lost-behaviour` decides.
+- **Filter** (`use-filter`, off; the old chunk-data-manager's range filter): nothing outside
+  `filter-north`/`-east`/`-south`/`-west` (block coordinates, tested at a chunk's first block) is
+  picked -- no trail goal of any mode or priority level, no Area goal, no checkout spot, no Skip or
+  SkipNew target (tested at the middle of its eight by eight chunks) -- and `portal-skip-detector`,
+  `indicators` and `trail-finder` neither weigh, mark nor react to a chunk outside it that they name
+  (said in chat at most every half minute). `trailing-filter-north`/`-east`/`-south`/`-west` keep
+  that bound `trailing-filter-offset` (2000) blocks behind the account, only ever moving towards it,
+  in the dimensions switched on (`trailing-filter-in-overworld`/`-nether`/`-end`, all on: the bounds
+  are the same numbers in every dimension). A goal from the website moves the trailing bounds as if
+  the account stood there, backwards too, and they trail that goal until it is reached or dropped.
+  The website's `useFilterInput` switches `use-filter`; the heartbeat reports the bounds. A skip route
+  keeps the bounds it was planned with. highway-scan and the Line mode are not filtered.
 - **Priority** (`increase-priority`, off): priority levels instead of the follow mode, the old hunt's
   priority system. Each mode gets a number per dimension (`priority-dimension` switches which ones the
   settings show; the end goes by the overworld's): `priority-unfollowed-1d12-*` (OldUnfollowed) 20,
@@ -416,8 +428,9 @@ main menu too.
   has: `autoHuntInput` (`highway-scan` on/off), `elytraFlyInput` (`addon-elytra-fly`),
   `useInvestigateInput` (`HW-use-investigate`), `travelDirYawNeInput` (else `travelDirYawOwInput`)
   snapped to the nearest highway heading, `pitchInput`, `yawInput`, `autoTimerRadiusInput`
-  (`auto-timer` `sample-radius`) and `viewLock` (Meteor's Rotation). The old client's other keys --
-  follow modes, areas, priorities, filters, portals, walk/travel, home dimension -- are left alone,
+  (`auto-timer` `sample-radius`), `viewLock` (Meteor's Rotation) and `useFilterInput`
+  (`trail-follower`'s `use-filter`). The old client's other keys --
+  follow modes, areas, priorities, portals, walk/travel, home dimension -- are left alone,
   listed with `log-debug`. A value of `-`, empty or `null` means "unchanged".
 - **Clears** (`/getClear`): the errand, the waiting routine and the goal, as the website says, through
   `clear-state`.
