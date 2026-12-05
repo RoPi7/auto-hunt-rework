@@ -378,31 +378,6 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
-    private final Setting<Boolean> renderEdges = sgAnalysis.add(new BoolSetting.Builder()
-        .name("render-edges")
-        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up: for phase trails and similar.")
-        .defaultValue(true)
-        .build()
-    );
-
-    private final Setting<Integer> edgeCutoff = sgAnalysis.add(new IntSetting.Builder()
-        .name("edge-cutoff")
-        .description("Do not render edges below this value.")
-        .defaultValue(1761)
-        .min(0)
-        .sliderMax(2000)
-        .build()
-    );
-
-    private final Setting<Double> edgeMult = sgAnalysis.add(new DoubleSetting.Builder()
-        .name("edge-multiplier")
-        .description("Make edges more visible: their opacity is the value times this.")
-        .defaultValue(0.082)
-        .min(0)
-        .sliderMax(20)
-        .build()
-    );
-
     private final Setting<Boolean> renderMobRadius = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-seen-maxdist")
         .description("Shows the chunks entity-analysis has had within its seen distance: their mobs are counted and spread.")
@@ -795,13 +770,6 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
-    private final Setting<SettingColor> edgeColor = sgAnalysisColors.add(new ColorSetting.Builder()
-        .name("edge-color")
-        .description("Color of the edges.")
-        .defaultValue(new SettingColor(59, 228, 0, 255))
-        .build()
-    );
-
     private final Setting<SettingColor> mobRadiusColor = sgAnalysisColors.add(new ColorSetting.Builder()
         .name("mob-radius-color")
         .description("Color of the chunks entity-analysis has had within its seen distance.")
@@ -1046,7 +1014,6 @@ public class ChunkRadar extends HudElement {
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
         Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0, false, false);
         emitRegionLayers(pass, region);
-        emitEdges(pass, region);
 
         int[] out = new int[size * size];
         for (PendingQuad q : quads.values()) {
@@ -1108,8 +1075,6 @@ public class ChunkRadar extends HudElement {
         for (ChunkDataRegion region : visibleRegions(chunkData, dim, playerX, playerZ, range)) {
             emitRegionLayers(pass, region);
         }
-
-        emitEdges(pass, null);
 
         if (hunt != null) emitHuntLayers(pass, hunt);
 
@@ -1750,15 +1715,16 @@ public class ChunkRadar extends HudElement {
         if (renderPhasePredictions.get()) {
             Color col = phasePredictionColor.get();
             for (Map.Entry<ChunkPosSerializable, Integer> entry : region.goalsPhase.entrySet()) {
-                if (entry.getValue() > 0 && !region.phaseFound.containsKey(entry.getKey())) p.quad(entry.getKey(), col);
+                if (entry.getValue() > 0 && region.phaseFound.getOrDefault(entry.getKey(), 0) != ChunkDataManager.PHASE_FOUND) p.quad(entry.getKey(), col);
             }
         }
 
         if (renderPhaseTrails.get()) {
             Color col = phaseTrailColor.get();
             Color flown = new Color(col.r, col.g, col.b, col.a / 2);
-            for (ChunkPosSerializable chunk : region.phaseFound.keySet()) {
-                p.quad(chunk, region.goalsPhase.getOrDefault(chunk, 0) > 0 ? col : flown);
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.phaseFound.entrySet()) {
+                if (entry.getValue() != ChunkDataManager.PHASE_FOUND) continue;
+                p.quad(entry.getKey(), region.goalsPhase.getOrDefault(entry.getKey(), 0) > 0 ? col : flown);
             }
         }
     }
@@ -1777,29 +1743,6 @@ public class ChunkRadar extends HudElement {
     private static boolean onPre1d19Terrain(ChunkDataRegion region, ChunkPosSerializable chunkPos) {
         int age = region.terrainAge.getOrDefault(chunkPos, -1);
         return age == TERRAIN_AGE_ANCIENT || age == TERRAIN_AGE_1_12;
-    }
-
-    /**
-     * The edge values from chunk-analysis's edge scan, which lives in memory rather than in the
-     * regions; inRegion limits them to one region (the web map's picture), null draws them all.
-     */
-    private void emitEdges(Pass p, ChunkDataRegion inRegion) {
-        if (!renderEdges.get()) return;
-
-        ChunkAnalysis analysis = Modules.get().get(ChunkAnalysis.class);
-        if (analysis == null) return;
-
-        int cutoff = edgeCutoff.get();
-        double mult = edgeMult.get();
-        Color c = edgeColor.get();
-
-        for (Map.Entry<ChunkPos, Integer> entry : analysis.edgeIndicators().entrySet()) {
-            ChunkPos chunk = entry.getKey();
-            if (inRegion != null && (RegionPos.toRegionCoord(chunk.x) != inRegion.regionPos.regX || RegionPos.toRegionCoord(chunk.z) != inRegion.regionPos.regZ)) continue;
-
-            int v = entry.getValue();
-            if (v > cutoff) p.quad(chunk, new Color(c.r, c.g, c.b, clamp((int) (v * mult))));
-        }
     }
 
     //the rings round a chunk as this radar counts them: over its somewhatSusThreshold

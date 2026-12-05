@@ -56,7 +56,7 @@ public class ChunkDataRegion {
     //--- the deeper analysis, on disk only ----------------------------------------------------------
     public ConcurrentHashMap<ChunkPosSerializable, Integer> leastSpawnlessStretch;
     //the chunks a phase trail was really found in -- an edge between it and a neighbour that does not
-    //line up: 1 by the blocks counted, 2 by the advanced scan, which the predictions are made from
+    //line up: 2 (a 1 is left from a counting scan the addon had for a day, and stands for nothing)
     public ConcurrentHashMap<ChunkPosSerializable, Integer> phaseFound;
     //how many cave-air disturbances an old nether chunk has, where they mark it -- see CaveDisturbances
     public ConcurrentHashMap<ChunkPosSerializable, Integer> caveDisturbances;

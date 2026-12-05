@@ -38,7 +38,7 @@ public class TrailFinder extends Module {
         Portal("portal", "A portal on the trail."),
         NewTrail("new-trail", "A new trail. Not wired to any detection yet."),
         UnfollowedOldTrail("unfollowed-old-trail", "An old trail nobody followed. Not wired to any detection yet."),
-        PhaseTrail("phase-trail", "A phase trail: the blocks across a chunk edge differing by more than chunk-analysis's phase-chunk-cutoff, with no 1.12 ground right beside it.");
+        PhaseTrail("phase-trail", "A phase trail: chunk-analysis's edge scan found one (advancedEdgeAnalysis), with no 1.12 ground right beside it.");
 
         public final String id;
         public final String what;

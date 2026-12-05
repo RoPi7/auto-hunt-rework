@@ -53,7 +53,6 @@ import net.minecraft.util.math.Direction;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -236,43 +235,9 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
-    private final Setting<List<Block>> edgeFilterBlocks = sgEdge.add(new BlockListSetting.Builder()
-        .name("edge-filter-blocks")
-        .description("Blocks the nether edge scan treats as air.")
-        .defaultValue(Blocks.POLISHED_BLACKSTONE, Blocks.POLISHED_BLACKSTONE_SLAB, Blocks.POLISHED_BLACKSTONE_WALL, Blocks.POLISHED_BLACKSTONE_BRICKS,
-            Blocks.POLISHED_BLACKSTONE_STAIRS, Blocks.POLISHED_BLACKSTONE_BUTTON, Blocks.POLISHED_BLACKSTONE_BRICK_SLAB, Blocks.POLISHED_BLACKSTONE_BRICK_WALL,
-            Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS, Blocks.CHISELED_POLISHED_BLACKSTONE, Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS, Blocks.GILDED_BLACKSTONE,
-            Blocks.POLISHED_BLACKSTONE_PRESSURE_PLATE, Blocks.BLACKSTONE_STAIRS, Blocks.BLACKSTONE_SLAB, Blocks.BLACKSTONE_WALL)
-        .build()
-    );
-
-    private final Setting<List<Block>> owFilterBlocks = sgEdge.add(new BlockListSetting.Builder()
-        .name("overworld-filter-blocks-inverted")
-        .description("The blocks the overworld edge scan compares: an edge counts where one of these differs across it.")
-        .build()
-    );
-
-    private final Setting<Integer> edgeLowerY = sgEdge.add(new IntSetting.Builder()
-        .name("edge-lower-y")
-        .description("The y the overworld edge scan starts at.")
-        .defaultValue(10)
-        .min(0)
-        .sliderMax(320)
-        .build()
-    );
-
-    private final Setting<Integer> edgeUpperY = sgEdge.add(new IntSetting.Builder()
-        .name("edge-upper-y")
-        .description("The y the overworld edge scan ends at.")
-        .defaultValue(120)
-        .min(0)
-        .sliderMax(320)
-        .build()
-    );
-
     private final Setting<Boolean> advancedEdgeAnalysis = sgEdge.add(new BoolSetting.Builder()
         .name("advancedEdgeAnalysis")
-        .description("In the nether, look for the largest connected stretch of air meeting solid across an edge instead of counting differing blocks. Phase trails are only predicted on from what this finds.")
+        .description("Look for phase trails in the nether: the largest connected stretch of air meeting solid across the edge between two chunks. Off: none are found.")
         .defaultValue(true)
         .build()
     );
@@ -280,19 +245,10 @@ public class ChunkAnalysis extends Module {
     private final Setting<Integer> largestEdgeAreaSizeThresh = sgEdge.add(new IntSetting.Builder()
         .name("largestEdgeAreaSizeThresh")
         .description("How many connected blocks that stretch needs to make the edge a phase trail.")
-        .defaultValue(120)
+        .defaultValue(240)
         .min(0)
-        .sliderMax(320)
+        .sliderMax(500)
         .visible(advancedEdgeAnalysis::get)
-        .build()
-    );
-
-    private final Setting<Integer> phaseChunkCutoff = sgEdge.add(new IntSetting.Builder()
-        .name("phase-chunk-cutoff")
-        .description("How many differing blocks across a chunk's edges, added up over its first two edge scans, make it a phase trail.")
-        .defaultValue(1500)
-        .min(0)
-        .sliderMax(10000)
         .build()
     );
 
@@ -939,24 +895,18 @@ public class ChunkAnalysis extends Module {
 
     //--- the edge scan: phase trails --------------------------------------------------------------------------
 
-    //what each chunk's edges have added up to over its first two scans, and how often it was scanned;
-    //this session only
-    private final Map<ChunkPos, Integer> edgeIndicators = new ConcurrentHashMap<>();
-
-    /** What each chunk's edges have added up to, this session: the chunk radar's edge layer. */
-    public Map<ChunkPos, Integer> edgeIndicators() {
-        return java.util.Collections.unmodifiableMap(edgeIndicators);
-    }
-    private final Map<ChunkPos, Integer> edgeScanCalls = new HashMap<>();
-    //how far round a phase chunk 1.12 ground is looked for before it counts: old ground explains it
+    //how far round a phase chunk 1.12 ground is looked for before trail-finder hears of it: old ground explains it
     private static final int EDGE_CHUNK_FILTER_RADIUS = 1;
-    //what the advanced scan writes onto a chunk it finds, past any cutoff
-    private static final int EDGE_DEFINITE = 99999;
+    //the column the edge scan compares
+    private static final int EDGE_LOWER_Y = 14;
+    private static final int EDGE_UPPER_Y = 120;
 
     private final BlockPos.Mutable edgePos1 = new BlockPos.Mutable();
     private final BlockPos.Mutable edgePos2 = new BlockPos.Mutable();
 
     private void searchEdges(ChunkPos chunkPos) {
+        if (!advancedEdgeAnalysis.get() || PlayerUtils.getDimension() != Dimension.Nether) return;
+
         WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
         if (chunk.isEmpty()) return;
 
@@ -971,23 +921,7 @@ public class ChunkAnalysis extends Module {
             WorldChunk first = side[0] > 0 || side[1] > 0 ? chunk : neighbour;
             WorldChunk second = first == chunk ? neighbour : chunk;
 
-            addEdgeIndicatorValues(first.getPos(), second.getPos(), scanEdge(first, second, lr));
-        }
-    }
-
-    private void addEdgeIndicatorValues(ChunkPos chunk1, ChunkPos chunk2, int indicators) {
-        for (ChunkPos chunk : new ChunkPos[]{chunk1, chunk2}) {
-            int calls = edgeScanCalls.getOrDefault(chunk, 0);
-            if (calls >= 2) continue;
-
-            int total = edgeIndicators.getOrDefault(chunk, 0) + indicators;
-            edgeIndicators.put(chunk, total);
-            edgeScanCalls.put(chunk, calls + 1);
-
-            if (total > phaseChunkCutoff.get() && noOldGroundAround(chunk)) {
-                chunkData().putPhaseFound(chunk, false);
-                TrailFinder.get().pingOrDc(TrailFinder.Indicator.PhaseTrail, "Phase trail found", chunk);
-            }
+            scanEdge(first, second, lr);
         }
     }
 
@@ -1006,27 +940,20 @@ public class ChunkAnalysis extends Module {
     }
 
     /**
-     * How many blocks differ across the edge between two chunks side by side (lr: along x, else
-     * along z). In the nether the edge-filter-blocks count as air; with advancedEdgeAnalysis the
-     * largest connected stretch where air meets solid across the edge is measured instead. In the
-     * overworld only differences involving overworld-filter-blocks-inverted count.
+     * The edge between two chunks side by side (lr: along x, else along z): where the largest
+     * connected stretch of air meeting solid across it is over largestEdgeAreaSizeThresh blocks,
+     * the first chunk has a phase trail in it. Bastions and fortresses are passed over.
      */
-    private int scanEdge(WorldChunk leftOrUp, WorldChunk rightOrDown, boolean lr) {
-        int count = 0;
+    private void scanEdge(WorldChunk leftOrUp, WorldChunk rightOrDown, boolean lr) {
         Set<BlockPos> candidates = new HashSet<>();
-        boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
-        List<Block> filter = edgeFilterBlocks.get();
-        List<Block> owFilter = owFilterBlocks.get();
         List<Block> bastion = bastionBlocks.get();
 
         int slice1 = lr ? leftOrUp.getPos().getEndX() : leftOrUp.getPos().getEndZ();
         int slice2 = lr ? rightOrDown.getPos().getStartX() : rightOrDown.getPos().getStartZ();
         int alongStart = lr ? leftOrUp.getPos().getStartZ() : leftOrUp.getPos().getStartX();
-        int lower = nether ? 14 : edgeLowerY.get();
-        int upper = nether ? 120 : edgeUpperY.get();
 
         for (int along = alongStart; along < alongStart + 16; along++) {
-            for (int y = lower; y < upper; y++) {
+            for (int y = EDGE_LOWER_Y; y < EDGE_UPPER_Y; y++) {
                 if (lr) {
                     edgePos1.set(slice1, y, along);
                     edgePos2.set(slice2, y, along);
@@ -1038,31 +965,25 @@ public class ChunkAnalysis extends Module {
                 Block b1 = leftOrUp.getBlockState(edgePos1).getBlock();
                 Block b2 = rightOrDown.getBlockState(edgePos2).getBlock();
 
-                if (!nether) {
-                    if ((owFilter.contains(b1) || owFilter.contains(b2)) && b1 != b2) count++;
-                } else if (advancedEdgeAnalysis.get()) {
-                    boolean skip = b1 == Blocks.VOID_AIR || b2 == Blocks.VOID_AIR || bastion.contains(b1) || bastion.contains(b2)
-                        || b1 == Blocks.NETHER_BRICKS || b2 == Blocks.NETHER_BRICKS;
-                    if (!skip && airLike(b1) != airLike(b2)) candidates.add(edgePos1.toImmutable());
-                } else {
-                    if (filter.contains(b1)) b1 = Blocks.AIR;
-                    if (filter.contains(b2)) b2 = Blocks.AIR;
-                    if (b1 != b2) count++;
-                }
+                boolean skip = b1 == Blocks.VOID_AIR || b2 == Blocks.VOID_AIR || bastion.contains(b1) || bastion.contains(b2)
+                    || b1 == Blocks.NETHER_BRICKS || b2 == Blocks.NETHER_BRICKS;
+                if (!skip && airLike(b1) != airLike(b2)) candidates.add(edgePos1.toImmutable());
             }
         }
 
+        int threshold = largestEdgeAreaSizeThresh.get();
+        if (candidates.size() <= threshold) return;
+
         List<BlockPos> largest = largestConnectedVolume(candidates);
-        if (largest.size() > largestEdgeAreaSizeThresh.get()) {
-            //past any cutoff: trail-finder hears of it as the edge is added up
-            edgeIndicators.put(leftOrUp.getPos(), EDGE_DEFINITE);
-            if (renderEdgeCandidates.get()) keepEdgeCandidates(largest);
+        if (largest.size() <= threshold) return;
 
-            chunkData().putPhaseFound(leftOrUp.getPos(), true);
-            predictPhaseTrail(leftOrUp.getPos());
-        }
+        if (renderEdgeCandidates.get()) keepEdgeCandidates(largest);
 
-        return count;
+        ChunkPos found = leftOrUp.getPos();
+        if (!chunkData().putPhaseFound(found)) return;
+
+        if (noOldGroundAround(found)) TrailFinder.get().pingOrDc(TrailFinder.Indicator.PhaseTrail, "Phase trail found", found);
+        predictPhaseTrail(found);
     }
 
     //how near the account, in chunks, a phase goal counts as flown over

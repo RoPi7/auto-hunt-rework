@@ -673,14 +673,15 @@ public class ChunkDataManager extends Module {
 
     //--- phase trails ---
 
-    private static final int PHASE_COUNTED = 1;
-    private static final int PHASE_DEFINITE = 2;
+    /** What phaseFound holds where the edge scan found a phase trail. */
+    public static final int PHASE_FOUND = 2;
 
-    /** A chunk an edge scan found a phase trail in, definite where the advanced scan did: a goal, unless it has been flown over. */
-    public void putPhaseFound(ChunkPos chunkPos, boolean definite) {
-        if (!insideWorld(chunkPos)) return;
-        accessRegion(chunkPos).phaseFound.merge(new ChunkPosSerializable(chunkPos), definite ? PHASE_DEFINITE : PHASE_COUNTED, Math::max);
+    /** A chunk the edge scan found a phase trail in: a goal, unless it has been flown over. True where it had not been found before. */
+    public boolean putPhaseFound(ChunkPos chunkPos) {
+        if (!insideWorld(chunkPos)) return false;
+        Integer before = accessRegion(chunkPos).phaseFound.put(new ChunkPosSerializable(chunkPos), PHASE_FOUND);
         putPhaseGoal(chunkPos);
+        return before == null || before != PHASE_FOUND;
     }
 
     /** A chunk to fly a phase trail along to, found or predicted; one written before stays what it is. */
@@ -696,7 +697,7 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.goalsPhase, -1) >= 0;
     }
 
-    /** The chunks within radius chunks (a square) the advanced scan found a phase trail in. */
+    /** The chunks within radius chunks (a square) the edge scan found a phase trail in. */
     public List<ChunkPosSerializable> definitePhaseNear(ChunkPos center, int radius) {
         List<ChunkPosSerializable> found = new ArrayList<>();
         var regions = getDimensionRegionList(PlayerUtils.getDimension());
@@ -707,7 +708,7 @@ public class ChunkDataManager extends Module {
                 if (region == null) continue;
 
                 region.phaseFound.forEach((chunk, kind) -> {
-                    if (kind == PHASE_DEFINITE && Math.abs(chunk.x - center.x) <= radius && Math.abs(chunk.z - center.z) <= radius) found.add(chunk);
+                    if (kind == PHASE_FOUND && Math.abs(chunk.x - center.x) <= radius && Math.abs(chunk.z - center.z) <= radius) found.add(chunk);
                 });
             }
         }
