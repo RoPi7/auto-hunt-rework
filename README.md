@@ -299,7 +299,9 @@ down a ladder of ways out: first it rockets on the elytra towards open air it ha
 (where the account was just before it fell in, the space overhead, Baritone's planned path, or any air
 pocket a sweep finds nearby); failing that it swims to a surface spot it can take off from, then to a
 shore within six chunks, then to a ledge where it places a block to stand on, and only last digs a
-standing space into the ledge. Lava above the pool, a flow over a ledge, is walked out of with Baritone
+standing space into the ledge. A flight that comes out over nothing but lava flies on, for up to 45
+seconds, to the nearest shore it has a clear line to, or straight on at its height when none is in
+sight, so the top of a low roof over the lake is never taken for one. Lava above the pool, a flow over a ledge, is walked out of with Baritone
 instead. It never takes the hand off an apple AutoGap is eating, gives an already-running Baritone
 elytra flight a few seconds first, and lets go of the account briefly every few seconds. While it runs,
 highway-scan and trail-follower stand aside (their elytra fly off, nothing else touched) and carry on

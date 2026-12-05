@@ -1193,11 +1193,17 @@ public final class LavaEscape {
 
     /**
      * The nearest column within shore range whose top, at or a little above the lava, is solid
-     * ground with room to stand -- somewhere to fly to -- or null when none is loaded.
+     * ground with room to stand and a clear line to it -- somewhere to fly to -- or null when none
+     * is in sight.
+     *
+     * The line is what makes it a shore. Over a lake under a low roof the top of that roof is a
+     * column top in range as well, and without the raycast it was flown at: rocket after rocket
+     * head first into the rock overhead (br, 5 Dec 2026, 3751659 31 3467555).
      */
     private Vec3d findShore(){
         int radius = Math.max(AIR_SEARCH_RADIUS, SHORE_RADIUS_CHUNKS * 16);
         BlockPos at = mc.player.getBlockPos();
+        Vec3d eye = mc.player.getEyePos();
         Vec3d best = null;
         double bestDistance = Double.MAX_VALUE;
         for(int ring = SHORE_LOOK_STEP; ring <= radius; ring += SHORE_LOOK_STEP){
@@ -1210,7 +1216,7 @@ public final class LavaEscape {
                     Vec3d spot = standableTop(x, z, startSurfaceY);
                     if(spot == null) continue;
                     double distance = spot.squaredDistanceTo(mc.player.getEntityPos());
-                    if(distance < bestDistance){
+                    if(distance < bestDistance && canFlyTo(eye, spot)){
                         bestDistance = distance;
                         best = spot;
                     }
@@ -1237,7 +1243,8 @@ public final class LavaEscape {
     }
 
     //the flight out, carried on over the lake: at the shore where one is in sight, straight on
-    //at flying height otherwise, the ground arriving as the chunks do
+    //at flying height otherwise, the ground arriving as the chunks do. A shore the line to has
+    //closed on is dropped at the next look rather than flown on at.
     private void flyOnToShore(){
         if(shoreTarget == null || overLavaTicks % 20 == 1){
             Vec3d found = findShore();
@@ -1245,7 +1252,7 @@ public final class LavaEscape {
                 debug("Over the lake with nothing but lava under me -- flying on to the shore at " + format(found) + ", "
                     + Math.round(Math.hypot(found.x - mc.player.getX(), found.z - mc.player.getZ())) + " blocks off.");
             }
-            if(found != null) shoreTarget = found;
+            shoreTarget = found;
         }
         Vec3d aim = shoreTarget;
         if(aim == null){
