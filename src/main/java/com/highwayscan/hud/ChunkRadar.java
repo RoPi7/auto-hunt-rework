@@ -243,6 +243,13 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<SettingColor> unfollowedGoalColor = sgColors.add(new ColorSetting.Builder()
+        .name("unfollowed-1-12-goal-color")
+        .description("Color of the unfollowed 1.12 trail's goals: the 1.12 goals on ground nobody had loaded since 1.19.")
+        .defaultValue(new SettingColor(0, 190, 255, 255))
+        .build()
+    );
+
     private final Setting<SettingColor> ancientGoalColor = sgColors.add(new ColorSetting.Builder()
         .name("ancient-goal-color")
         .description("Color of the ancient trail's goals.")
@@ -1761,6 +1768,8 @@ public class ChunkRadar extends HudElement {
 
             for (ChunkPos goal : trails.goals(TrailGoals.Source.Ancient).keySet()) p.quad(goal, ancient);
             for (ChunkPos goal : trails.goals(TrailGoals.Source.Old).keySet()) p.quad(goal, old);
+            Color unfollowed = unfollowedGoalColor.get();
+            for (ChunkPos goal : trails.goals(TrailGoals.Source.OldUnfollowed).keySet()) p.quad(goal, unfollowed);
             for (ChunkPos goal : trails.goals(TrailGoals.Source.Recent).keySet()) p.quad(goal, recent);
         }
 

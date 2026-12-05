@@ -98,6 +98,7 @@ final class Priorities {
 
         addTrail(levels, number(f.priorityRecentNether, f.priorityRecentOw), Source.Recent);
         addTrail(levels, number(f.priority1d12Nether, f.priority1d12Ow), Source.Old);
+        addTrail(levels, number(f.priorityUnfollowed1d12Nether, f.priorityUnfollowed1d12Ow), Source.OldUnfollowed);
         addTrail(levels, number(f.priorityAncientNether, f.priorityAncientOw), Source.Ancient);
         addTrail(levels, number(f.priorityPhaseNether, f.priorityPhaseOw), Source.Phase);
 
@@ -175,6 +176,7 @@ final class Priorities {
     private static FollowMode trailMode(Level level) {
         if (level.trails().contains(Source.Recent)) return FollowMode.Recent;
         if (level.trails().contains(Source.Old)) return FollowMode.Old;
+        if (level.trails().contains(Source.OldUnfollowed)) return FollowMode.OldUnfollowed;
         if (level.trails().contains(Source.Ancient)) return FollowMode.Ancient;
         return FollowMode.Phase;
     }

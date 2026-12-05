@@ -154,7 +154,7 @@ public class TrailFollower extends Module {
 
     // General
 
-    public enum FollowMode { Recent, Old, Ancient, Phase, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
+    public enum FollowMode { Recent, Old, OldUnfollowed, Ancient, Phase, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
 
     public enum LostBehaviour { LogOff, Stay, PickRandom }
 
@@ -165,7 +165,7 @@ public class TrailFollower extends Module {
 
     public final Setting<FollowMode> netherFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
         .name("nether-follow-mode")
-        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. Phase: phase trails, where they were found and where they are predicted to go on (chunk-analysis's Edge scan group). PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail. increase-priority (Priority group) follows priority levels instead.")
+        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. OldUnfollowed: the 1.12 goals on ground nobody had loaded since 1.19 -- a 1.12 trail nobody has followed. Phase: phase trails, where they were found and where they are predicted to go on (chunk-analysis's Edge scan group). PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail. increase-priority (Priority group) follows priority levels instead.")
         .defaultValue(FollowMode.Recent)
         .build()
     );
@@ -224,6 +224,7 @@ public class TrailFollower extends Module {
 
     public final Setting<Integer> priorityRecentNether = priority("priority-recent-nether", 10, PriorityDimension.Nether, "");
     public final Setting<Integer> priority1d12Nether = priority("priority-1d12-nether", 10, PriorityDimension.Nether, "");
+    public final Setting<Integer> priorityUnfollowed1d12Nether = priority("priority-unfollowed-1d12-nether", 20, PriorityDimension.Nether, " The 1.12 goals on ground nobody had loaded since 1.19.");
     public final Setting<Integer> priorityAncientNether = priority("priority-ancient-nether", 0, PriorityDimension.Nether, "");
     public final Setting<Integer> priorityPhaseNether = priority("priority-phase-nether", 0, PriorityDimension.Nether, "");
     public final Setting<Integer> priorityLineNether = priority("priority-line-nether", 0, PriorityDimension.Nether, " The line always has something ahead: no level below it is reached.");
@@ -231,6 +232,7 @@ public class TrailFollower extends Module {
 
     public final Setting<Integer> priorityRecentOw = priority("priority-recent-overworld", 10, PriorityDimension.Overworld, "");
     public final Setting<Integer> priority1d12Ow = priority("priority-1d12-overworld", 10, PriorityDimension.Overworld, "");
+    public final Setting<Integer> priorityUnfollowed1d12Ow = priority("priority-unfollowed-1d12-overworld", 20, PriorityDimension.Overworld, " The 1.12 goals on ground nobody had loaded since 1.19.");
     public final Setting<Integer> priorityAncientOw = priority("priority-ancient-overworld", 0, PriorityDimension.Overworld, "");
     public final Setting<Integer> priorityPhaseOw = priority("priority-phase-overworld", 0, PriorityDimension.Overworld, "");
     public final Setting<Integer> priorityLineOw = priority("priority-line-overworld", 0, PriorityDimension.Overworld, " The line always has something ahead: no level below it is reached.");
@@ -1212,6 +1214,7 @@ public class TrailFollower extends Module {
 
         return EnumSet.of(switch (mode) {
             case Old -> TrailGoals.Source.Old;
+            case OldUnfollowed -> TrailGoals.Source.OldUnfollowed;
             case Ancient -> TrailGoals.Source.Ancient;
             case Phase -> TrailGoals.Source.Phase;
             default -> TrailGoals.Source.Recent;
@@ -1220,7 +1223,7 @@ public class TrailFollower extends Module {
 
     /** Whether a mode follows trail goals: the ones the follow, backtrack and investigate ranges apply to. */
     public static boolean followsTrail(FollowMode mode) {
-        return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.Ancient
+        return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.OldUnfollowed || mode == FollowMode.Ancient
             || mode == FollowMode.Phase || mode == FollowMode.Area;
     }
 

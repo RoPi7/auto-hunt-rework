@@ -531,6 +531,7 @@ public class ChunkAnalysis extends Module {
             if (terrainAge == 1) {
                 chunkData().put1d12Goal(chunkPos, goalOffset(chunkPos));
                 chat.debug("[ChunkAnalysis] 1.12 goal at " + chunkPos);
+                if (chunkData().getOldChunk(chunkPos) != 1) unfollowedOldTrail(chunkPos);
             } else if (terrainAge == 0) {
                 chunkData().putAncientGoal(chunkPos, goalOffset(chunkPos));
                 chat.debug("[ChunkAnalysis] ancient goal at " + chunkPos);
@@ -988,6 +989,16 @@ public class ChunkAnalysis extends Module {
 
     //how near the account, in chunks, a phase goal counts as flown over
     private static final double PHASE_GOAL_REMOVAL_DISTANCE = 6;
+    private static final long UNFOLLOWED_ALERT_MS = 60_000;
+    private long lastUnfollowedAlert;
+
+    /** Pings trail-finder's unfollowed-old-trail for a 1.12 goal on ground nobody had loaded since 1.19, at most once a minute. */
+    private void unfollowedOldTrail(ChunkPos chunkPos) {
+        long now = System.currentTimeMillis();
+        if (now - lastUnfollowedAlert < UNFOLLOWED_ALERT_MS) return;
+        lastUnfollowedAlert = now;
+        TrailFinder.get().pingOrDc(TrailFinder.Indicator.UnfollowedOldTrail, "Unfollowed 1.12 trail", chunkPos);
+    }
 
     private boolean predictsPhaseTrails() {
         return advancedEdgeAnalysis.get() && PlayerUtils.getDimension() == Dimension.Nether;

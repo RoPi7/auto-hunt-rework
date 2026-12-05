@@ -29,6 +29,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Items;
+import net.minecraft.world.World;
 
 import java.lang.ref.WeakReference;
 import java.util.Set;
@@ -39,6 +40,10 @@ import java.util.Set;
  * in the login queue's waiting room, counts totems only once the server has sent the inventory, and
  * not while AutoRegear trades the inventory for a shulker's. Every logoff goes through the remote
  * foundation, so the reason is recorded and AutoReconnect goes off.
+ *
+ * The Coord log group is the old coord-log module: a logoff on crossing an X, Y or Z coordinate. It
+ * runs on its own tickbox rather than with the module, waits for no idle minute, and firing unticks
+ * that box alone. A website goal with log-off-on-arrival arms it (see {@link #armForGoal}).
  */
 public class BetterAutoLog extends Module {
     //seconds without real keyboard or mouse input before anything here may log off; other modules
@@ -47,6 +52,7 @@ public class BetterAutoLog extends Module {
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgEntities = settings.createGroup("Entities");
+    private final SettingGroup sgCoord = settings.createGroup("Coord log");
 
     private final Setting<Boolean> logOnHealth = sgGeneral.add(new BoolSetting.Builder()
         .name("log-on-health")
@@ -157,6 +163,64 @@ public class BetterAutoLog extends Module {
         .build()
     );
 
+    public final Setting<Boolean> coordLog = sgCoord.add(new BoolSetting.Builder()
+        .name("coord-log")
+        .description("Logs off on crossing the coordinates below. Its own switch: better-auto-log need not be on, there is no wait for a minute without input, and firing unticks this box (and the wire that fired) but leaves the module as it is. A website goal with log-off-on-arrival ticks it and arms the wire of the goal's longer leg.")
+        .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<Boolean> logOnX = sgCoord.add(new BoolSetting.Builder()
+        .name("log-on-x-coord")
+        .description("Logs off on crossing log-coord-x. A website goal with log-off-on-arrival sets it, and arms it when the goal lies further off along X than along Z.")
+        .defaultValue(false)
+        .visible(coordLog::get)
+        .build()
+    );
+
+    private final Setting<Integer> logCoordX = sgCoord.add(new IntSetting.Builder()
+        .name("log-coord-x")
+        .description("The X coordinate log-on-x-coord watches, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30000000, 30000000)
+        .visible(() -> coordLog.get() && logOnX.get())
+        .build()
+    );
+
+    private final Setting<Boolean> logOnY = sgCoord.add(new BoolSetting.Builder()
+        .name("log-on-y-coord")
+        .description("Logs off on crossing log-coord-y.")
+        .defaultValue(false)
+        .visible(coordLog::get)
+        .build()
+    );
+
+    private final Setting<Integer> logCoordY = sgCoord.add(new IntSetting.Builder()
+        .name("log-coord-y")
+        .description("The Y coordinate log-on-y-coord watches, in blocks.")
+        .defaultValue(-320)
+        .sliderRange(-128, 10000)
+        .visible(() -> coordLog.get() && logOnY.get())
+        .build()
+    );
+
+    private final Setting<Boolean> logOnZ = sgCoord.add(new BoolSetting.Builder()
+        .name("log-on-z-coord")
+        .description("Logs off on crossing log-coord-z. A website goal with log-off-on-arrival sets it, and arms it when the goal lies further off along Z than along X.")
+        .defaultValue(false)
+        .visible(coordLog::get)
+        .build()
+    );
+
+    private final Setting<Integer> logCoordZ = sgCoord.add(new IntSetting.Builder()
+        .name("log-coord-z")
+        .description("The Z coordinate log-on-z-coord watches, in blocks.")
+        .defaultValue(0)
+        .sliderRange(-30000000, 30000000)
+        .visible(() -> coordLog.get() && logOnZ.get())
+        .build()
+    );
+
     private final Object2IntMap<EntityType<?>> entityCounts = new Object2IntOpenHashMap<>();
 
     public BetterAutoLog() {
@@ -167,6 +231,7 @@ public class BetterAutoLog extends Module {
         //logoff off for the first minute back in a world
         MeteorClient.EVENT_BUS.subscribe(new InputWatch());
         MeteorClient.EVENT_BUS.subscribe(new InventoryWatch());
+        MeteorClient.EVENT_BUS.subscribe(new CoordWatch());
     }
 
     public static BetterAutoLog get() {
@@ -334,6 +399,92 @@ public class BetterAutoLog extends Module {
         if (isActive()) toggle();
         HighwayScanAddon.LOG.info("BetterAutoLog: logging off -- {}", reason);
         RemoteFoundation.get().logOff("AutoLog", reason);
+    }
+
+    //--- coord-log ---------------------------------------------------------------------------------------
+
+    //where the account was last tick, and in which world: a new one (a join, a portal) starts over,
+    //since the jump there crosses nothing
+    private double lastX, lastY, lastZ;
+    private WeakReference<World> lastWorld = new WeakReference<>(null);
+
+    //for the life of the client: the tickbox, not the module, says whether it watches
+    private class CoordWatch {
+        @EventHandler
+        private void onTick(TickEvent.Post event) {
+            if (mc.player == null || mc.world == null) {
+                lastWorld = new WeakReference<>(null);
+                return;
+            }
+
+            double x = mc.player.getX();
+            double y = mc.player.getY();
+            double z = mc.player.getZ();
+            boolean sameWorld = lastWorld.get() == mc.world;
+
+            if (sameWorld && coordLog.get() && !HighwayScan.inEndLoginLimbo()) checkCoords(x, y, z);
+
+            lastX = x;
+            lastY = y;
+            lastZ = z;
+            lastWorld = new WeakReference<>(mc.world);
+        }
+    }
+
+    private void checkCoords(double x, double y, double z) {
+        String reason = null;
+
+        if (logOnX.get() && crossed(lastX, x, logCoordX.get())) {
+            logOnX.set(false);
+            reason = "Crossed X " + logCoordX.get() + ".";
+        } else if (logOnZ.get() && crossed(lastZ, z, logCoordZ.get())) {
+            logOnZ.set(false);
+            reason = "Crossed Z " + logCoordZ.get() + ".";
+        } else if (logOnY.get() && crossed(lastY, y, logCoordY.get())) {
+            logOnY.set(false);
+            reason = "Crossed Y " + logCoordY.get() + ".";
+        }
+
+        if (reason == null) return;
+
+        //one-shot: the wire and the tickbox go off, so a rejoin beside the coordinate does not fire
+        //it again; the rest of better-auto-log stays as it was
+        coordLog.set(false);
+        HighwayScanAddon.LOG.info("BetterAutoLog: coord-log logging off -- {}", reason);
+        RemoteFoundation.get().logOff("CoordLog", reason);
+    }
+
+    private static boolean crossed(double from, double to, int at) {
+        return (from < at && to >= at) || (from > at && to <= at);
+    }
+
+    /**
+     * A goal from the website: log-coord-x/z follow it whatever comes with it. With log-off-on-arrival
+     * the wire of the longer leg is armed and coord-log ticked -- the goal is only reached once that
+     * coordinate is crossed, and arming the near one too would fire on drifting across a coordinate
+     * the account is already beside. Without, the X and Z wires are disarmed, so one left from an
+     * earlier goal does not fire at this one. Says what was armed, or null.
+     */
+    public String armForGoal(int goalX, int goalZ, boolean arm) {
+        logCoordX.set(goalX);
+        logCoordZ.set(goalZ);
+
+        if (!arm || mc.player == null) {
+            disarmGoalWires();
+            return null;
+        }
+
+        boolean useX = Math.abs(goalX + 0.5 - mc.player.getX()) >= Math.abs(goalZ + 0.5 - mc.player.getZ());
+        logOnX.set(useX);
+        logOnZ.set(!useX);
+        coordLog.set(true);
+        return "coord-log armed on " + (useX ? "X " + goalX : "Z " + goalZ);
+    }
+
+    /** The website's goal cleared: its X and Z wires go with it. */
+    public void disarmGoalWires() {
+        logOnX.set(false);
+        logOnZ.set(false);
     }
 
     //--- smart-toggle: back on once healed ---------------------------------------------------------

@@ -37,7 +37,7 @@ public class TrailFinder extends Module {
         UnlinkedPortal("unlinked-portal", "An overworld portal with no nether portal within unlinkedPortalRadius of its nether chunk."),
         Portal("portal", "A portal on the trail."),
         NewTrail("new-trail", "A new trail. Not wired to any detection yet."),
-        UnfollowedOldTrail("unfollowed-old-trail", "An old trail nobody followed. Not wired to any detection yet."),
+        UnfollowedOldTrail("unfollowed-old-trail", "An old trail nobody followed: a 1.12 chunk seen for the first time that nobody had loaded since 1.19. At most once a minute."),
         PhaseTrail("phase-trail", "A phase trail: chunk-analysis's edge scan found one (advancedEdgeAnalysis), with no 1.12 ground right beside it.");
 
         public final String id;

@@ -25,7 +25,7 @@ import java.util.Set;
  * trails are investigated, the travel direction (snapped to the nearest highway heading), the
  * auto-timer's radius and the view lock. Every other key the old client knew -- follow modes, areas,
  * priorities, filters, portals, walking, travelling -- is listed in {@link #ignored} and left alone.
- * logOff is the goal's business (a logoff on arrival), not applied here.
+ * logOff is the goal's business (better-auto-log's coord-log armed for the arrival), not applied here.
  */
 public final class RemoteRoutine {
     public Boolean activate;

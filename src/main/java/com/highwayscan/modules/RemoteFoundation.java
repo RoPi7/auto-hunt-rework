@@ -76,7 +76,7 @@ import java.util.function.Consumer;
  *    records why, tells the website, and is what the heartbeat reports as the account's status
  *    while it is offline;
  *  - the website's goals (the hunt's travel direction turned along the road towards them, a routine
- *    and a logoff waiting for the arrival), its account settings ({@link RemoteRoutine}) and its
+ *    and better-auto-log's coord-log armed for the arrival), its account settings ({@link RemoteRoutine}) and its
  *    clears;
  *  - three buttons: the whole Meteor configuration uploaded to the server or downloaded from it
  *    ({@link ConfigTransfer}, which the website can ask for too), and the website's goal and routine
@@ -699,13 +699,12 @@ public class RemoteFoundation extends Module {
 
     //=== the website: goals, settings, clears ===================================================================
 
-    //the goal the website set, in the dimension it was set in, the heading chosen for it, whether
-    //reaching it logs off, and the routine waiting for it. Client thread only.
+    //the goal the website set, in the dimension it was set in, the heading chosen for it, and the
+    //routine waiting for it. Client thread only. A logoff on arrival is better-auto-log's coord-log's.
     private Integer goalX = null;
     private Integer goalZ = null;
     private Dimension goalDimension = null;
     private Heading goalHeading = null;
-    private boolean logOffOnArrival = false;
     private RemoteRoutine pendingRoutine = null;
     private long lastReheadingMs = 0;
 
@@ -733,7 +732,6 @@ public class RemoteFoundation extends Module {
         o.addProperty("z", goalZ);
         o.addProperty("dimension", goalDimension.name());
         o.addProperty("heading", goalHeading.name());
-        o.addProperty("logOff", logOffOnArrival);
         if (pendingRoutine != null) o.add(ROUTINE, pendingRoutine.payload);
         return o;
     }
@@ -752,7 +750,6 @@ public class RemoteFoundation extends Module {
         goalZ = StateJson.integer(o, "z", 0);
         goalDimension = dimension;
         goalHeading = heading;
-        logOffOnArrival = StateJson.bool(o, "logOff");
         JsonObject routine = StateJson.object(o, ROUTINE);
         pendingRoutine = routine == null ? null : RemoteRoutine.parse(routine);
         return "the website's goal " + goalX + " " + goalZ + (pendingRoutine != null ? " with the routine waiting for it" : "");
@@ -829,7 +826,8 @@ public class RemoteFoundation extends Module {
      * A goal from the website. executionPolicy "now" (the default) applies its settings at once,
      * anything else keeps them for when the goal is reached, and "cancel" only drops the routine
      * waiting. The hunt's travel direction turns along the road towards the goal; reaching it starts
-     * the waiting routine, logs off with logOffInput, and tells the website the routine is done.
+     * the waiting routine and tells the website the routine is done; logOffInput arms better-auto-log's
+     * coord-log, which logs off on crossing the coordinate of the goal's longer leg.
      */
     private void receiveGoal(JsonObject payload) {
         String policy = RemoteRoutine.string(payload, "executionPolicy");
@@ -859,7 +857,8 @@ public class RemoteFoundation extends Module {
         goalX = x;
         goalZ = z;
         goalDimension = PlayerUtils.getDimension();
-        logOffOnArrival = Boolean.TRUE.equals(routine.logOff);
+        boolean logOffOnArrival = Boolean.TRUE.equals(routine.logOff);
+        String armed = BetterAutoLog.get().armForGoal(x, z, logOffOnArrival);
         pendingRoutine = policy.equals("now") ? null : routine;
         if (policy.equals("now")) applyRoutine(routine, "goal settings");
 
@@ -868,9 +867,9 @@ public class RemoteFoundation extends Module {
         lastReheadingMs = System.currentTimeMillis();
 
         chat.important("[RemoteFoundation] goal " + x + " " + z + " from the website -- flying " + goalHeading
-            + (pendingRoutine != null ? ", routine waiting for it" : "") + (logOffOnArrival ? ", logging off there" : ""));
-        HighwayScanAddon.LOG.info("RemoteFoundation: goal {} {} ({}), heading {}, routine {}, log off {}", x, z, goalDimension, goalHeading,
-            pendingRoutine != null ? "waiting" : "none", logOffOnArrival);
+            + (pendingRoutine != null ? ", routine waiting for it" : "") + (armed != null ? ", " + armed : ""));
+        HighwayScanAddon.LOG.info("RemoteFoundation: goal {} {} ({}), heading {}, routine {}, {}", x, z, goalDimension, goalHeading,
+            pendingRoutine != null ? "waiting" : "none", armed != null ? armed : "no logoff");
     }
 
     /**
@@ -901,14 +900,12 @@ public class RemoteFoundation extends Module {
     private void goalReached() {
         String where = goalX + " " + goalZ;
         RemoteRoutine routine = pendingRoutine;
-        boolean logOff = logOffOnArrival;
 
         goalX = null;
         goalZ = null;
         goalDimension = null;
         goalHeading = null;
         pendingRoutine = null;
-        logOffOnArrival = false;
 
         chat.important("[RemoteFoundation] reached the goal " + where);
         HighwayScanAddon.LOG.info("RemoteFoundation: reached the goal {}", where);
@@ -917,8 +914,6 @@ public class RemoteFoundation extends Module {
             applyRoutine(routine, "routine at the goal");
             postRoutineCompleted(routine.routineId);
         }
-
-        if (logOff) logOff("RemoteFoundation", "arrived at the goal " + where);
     }
 
     private void postRoutineCompleted(String routineId) {
@@ -987,7 +982,7 @@ public class RemoteFoundation extends Module {
             goalZ = null;
             goalDimension = null;
             goalHeading = null;
-            logOffOnArrival = false;
+            BetterAutoLog.get().disarmGoalWires();
         }
 
         return was;

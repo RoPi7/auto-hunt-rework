@@ -17,9 +17,10 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
 /**
  * Reads the trail goals out of the chunk data and picks the one to fly at.
  *
- * Four sources, each a map in the regions: the recent trail (chunks that had already been loaded
+ * Five sources, each a map in the regions (or part of one): the recent trail (chunks that had already been loaded
  * when they arrived, written by ChunkAnalysis as it tells old chunks from new ones), the 1.12 trail
- * (chunks whose terrain carries a 1.12-era marker block) and the ancient trail (chunks with no
+ * (chunks whose terrain carries a 1.12-era marker block), the unfollowed 1.12 trail (those of the 1.12
+ * goals whose chunk nobody had loaded since 1.19 when it arrived: a 1.12 trail nobody has followed) and the ancient trail (chunks with no
  * marker block from 1.12 or later), and the phase trail (chunks whose edges do not line up with the
  * next one's, and the ones such a trail is predicted to run through). Each is accumulated over every resident region of the account's
  * dimension into one map, and that map is kept until the chunk data changes.
@@ -29,7 +30,7 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  * best in line with a heading within follow range, which is how a trail is followed goal by goal.
  */
 public final class TrailGoals {
-    public enum Source { Recent, Old, Ancient, Phase }
+    public enum Source { Recent, Old, OldUnfollowed, Ancient, Phase }
 
     private final ChunkDataManager chunkData;
 
@@ -56,13 +57,14 @@ public final class TrailGoals {
         for (ChunkDataRegion region : chunkData.getDimensionRegionList(dimension).values()) {
             Map<ChunkPosSerializable, Integer> stored = switch (source) {
                 case Recent -> region.goalsRecent;
-                case Old -> region.goals1d12;
+                case Old, OldUnfollowed -> region.goals1d12;
                 case Ancient -> region.goalsAncient;
                 case Phase -> region.goalsPhase;
             };
 
             for (Map.Entry<ChunkPosSerializable, Integer> entry : stored.entrySet()) {
                 if (entry.getValue() == null || entry.getValue() <= 0) continue;
+                if (source == Source.OldUnfollowed && region.oldChunks.getOrDefault(entry.getKey(), -1) == 1) continue;
                 map.put(entry.getKey().toChunkPos(), entry.getValue());
             }
         }
@@ -297,11 +299,11 @@ public final class TrailGoals {
         return best;
     }
 
-    /** The source a goal in hand came from, by which stored map still holds it; null when none does. Not asked of the phase trail. */
+    /** The source a goal in hand came from, by which stored map still holds it; null when none does. Not asked of the phase trail, nor of the unfollowed 1.12 trail, which is part of the 1.12 one. */
     public Source sourceOf(ChunkPos goal) {
         if (goal == null) return null;
         for (Source source : Source.values()) {
-            if (source != Source.Phase && goals(source).containsKey(goal)) return source;
+            if (source != Source.Phase && source != Source.OldUnfollowed && goals(source).containsKey(goal)) return source;
         }
         return null;
     }
