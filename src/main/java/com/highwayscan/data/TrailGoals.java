@@ -15,10 +15,11 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
 /**
  * Reads the trail goals out of the chunk data and picks the one to fly at.
  *
- * Three sources, each a map in the regions: the recent trail (chunks that had already been loaded
+ * Four sources, each a map in the regions: the recent trail (chunks that had already been loaded
  * when they arrived, written by ChunkAnalysis as it tells old chunks from new ones), the 1.12 trail
  * (chunks whose terrain carries a 1.12-era marker block) and the ancient trail (chunks with no
- * marker block from 1.12 or later). Each is accumulated over every resident region of the account's
+ * marker block from 1.12 or later), and the phase trail (chunks whose edges do not line up with the
+ * next one's, and the ones such a trail is predicted to run through). Each is accumulated over every resident region of the account's
  * dimension into one map, and that map is kept until the chunk data changes.
  *
  * Two picks: the investigation goal -- a goal behind the account, off to the side of the highway,
@@ -26,7 +27,7 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  * best in line with a heading within follow range, which is how a trail is followed goal by goal.
  */
 public final class TrailGoals {
-    public enum Source { Recent, Old, Ancient }
+    public enum Source { Recent, Old, Ancient, Phase }
 
     private final ChunkDataManager chunkData;
 
@@ -55,6 +56,7 @@ public final class TrailGoals {
                 case Recent -> region.goalsRecent;
                 case Old -> region.goals1d12;
                 case Ancient -> region.goalsAncient;
+                case Phase -> region.goalsPhase;
             };
 
             for (Map.Entry<ChunkPosSerializable, Integer> entry : stored.entrySet()) {
@@ -259,11 +261,11 @@ public final class TrailGoals {
         return best;
     }
 
-    /** The source a goal in hand came from, by which stored map still holds it; null when none does. */
+    /** The source a goal in hand came from, by which stored map still holds it; null when none does. Not asked of the phase trail. */
     public Source sourceOf(ChunkPos goal) {
         if (goal == null) return null;
         for (Source source : Source.values()) {
-            if (goals(source).containsKey(goal)) return source;
+            if (source != Source.Phase && goals(source).containsKey(goal)) return source;
         }
         return null;
     }

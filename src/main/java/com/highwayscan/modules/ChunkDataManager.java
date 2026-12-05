@@ -671,15 +671,76 @@ public class ChunkDataManager extends Module {
         return read(chunkPos, r -> r.unfinishedChunks, -1);
     }
 
-    //phase trails: 1 where an edge scan found one
-    public void putPhaseGoal(ChunkPos chunkPos, int val) {
+    //--- phase trails ---
+
+    private static final int PHASE_COUNTED = 1;
+    private static final int PHASE_DEFINITE = 2;
+
+    /** A chunk an edge scan found a phase trail in, definite where the advanced scan did: a goal, unless it has been flown over. */
+    public void putPhaseFound(ChunkPos chunkPos, boolean definite) {
         if (!insideWorld(chunkPos)) return;
-        write(chunkPos, r -> r.goalsPhase, val);
+        accessRegion(chunkPos).phaseFound.merge(new ChunkPosSerializable(chunkPos), definite ? PHASE_DEFINITE : PHASE_COUNTED, Math::max);
+        putPhaseGoal(chunkPos);
+    }
+
+    /** A chunk to fly a phase trail along to, found or predicted; one written before stays what it is. */
+    public void putPhaseGoal(ChunkPos chunkPos) {
+        if (!insideWorld(chunkPos)) return;
+        if (accessRegion(chunkPos).goalsPhase.putIfAbsent(new ChunkPosSerializable(chunkPos), 1) != null) return;
+        goalDataChanged();
         regionChanged(chunkPos);
     }
 
-    public int getPhaseGoal(ChunkPos chunkPos) {
-        return read(chunkPos, r -> r.goalsPhase, -1);
+    /** Whether a chunk is a phase goal, or was one, or has been flown over. */
+    public boolean phaseKnown(ChunkPos chunkPos) {
+        return read(chunkPos, r -> r.goalsPhase, -1) >= 0;
+    }
+
+    /** The chunks within radius chunks (a square) the advanced scan found a phase trail in. */
+    public List<ChunkPosSerializable> definitePhaseNear(ChunkPos center, int radius) {
+        List<ChunkPosSerializable> found = new ArrayList<>();
+        var regions = getDimensionRegionList(PlayerUtils.getDimension());
+
+        for (int regX = RegionPos.toRegionCoord(center.x - radius); regX <= RegionPos.toRegionCoord(center.x + radius); regX++) {
+            for (int regZ = RegionPos.toRegionCoord(center.z - radius); regZ <= RegionPos.toRegionCoord(center.z + radius); regZ++) {
+                ChunkDataRegion region = regions.get(new RegionPos(regX, regZ));
+                if (region == null) continue;
+
+                region.phaseFound.forEach((chunk, kind) -> {
+                    if (kind == PHASE_DEFINITE && Math.abs(chunk.x - center.x) <= radius && Math.abs(chunk.z - center.z) <= radius) found.add(chunk);
+                });
+            }
+        }
+
+        return found;
+    }
+
+    /**
+     * The phase goals within radius chunks of the account, flown over and done with. With closeGround
+     * the ground without one as well, so that none is predicted onto it afterwards.
+     */
+    public void sweepPhaseGoals(ChunkPos at, double radius, boolean closeGround) {
+        int reach = (int) radius;
+        boolean goalsGone = false;
+
+        for (int x = -reach; x <= reach; x++) {
+            for (int z = -reach; z <= reach; z++) {
+                if (Math.hypot(x, z) > radius) continue;
+
+                ChunkPos chunkPos = new ChunkPos(at.x + x, at.z + z);
+                ChunkPosSerializable key = new ChunkPosSerializable(chunkPos);
+                var goals = accessRegion(chunkPos).goalsPhase;
+
+                Integer before = goals.get(key);
+                if (before == null ? !closeGround : before <= 0) continue;
+
+                goals.put(key, 0);
+                regionChanged(chunkPos);
+                goalsGone |= before != null;
+            }
+        }
+
+        if (goalsGone) goalDataChanged();
     }
 
     public void putLeastSpawnlessStretch(ChunkPos chunkPos, int val) {

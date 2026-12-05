@@ -112,6 +112,9 @@ public class TrailFollower extends Module {
     private static final int GOAL_REACHED_CHUNKS_NETHER = 10;
     private static final int INVESTIGATE_REACHED_CHUNKS_NETHER = 3;
     private static final int GOAL_REACHED_CHUNKS_OVERWORLD = 13;
+    //a phase trail is a run of goals, most of them in view already: one counts as reached where
+    //chunk-analysis takes the goals off around the account, not from further away
+    private static final int GOAL_REACHED_CHUNKS_PHASE = 5;
     private static final int RETURN_REACHED_CHUNKS = 3;
     private static final int SPIRAL_REACHED_CHUNKS = 7;
 
@@ -149,7 +152,7 @@ public class TrailFollower extends Module {
 
     // General
 
-    public enum FollowMode { Recent, Old, Ancient, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
+    public enum FollowMode { Recent, Old, Ancient, Phase, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
 
     public enum LostBehaviour { LogOff, Stay, PickRandom }
 
@@ -160,7 +163,7 @@ public class TrailFollower extends Module {
 
     public final Setting<FollowMode> netherFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
         .name("nether-follow-mode")
-        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail.")
+        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. Phase: phase trails, where they were found and where they are predicted to go on (chunk-analysis's Edge scan group). PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail.")
         .defaultValue(FollowMode.Recent)
         .build()
     );
@@ -1134,13 +1137,15 @@ public class TrailFollower extends Module {
         return switch (mode) {
             case Old -> TrailGoals.Source.Old;
             case Ancient -> TrailGoals.Source.Ancient;
+            case Phase -> TrailGoals.Source.Phase;
             default -> TrailGoals.Source.Recent;
         };
     }
 
     /** Whether a mode follows trail goals: the ones the follow, backtrack and investigate ranges apply to. */
     public static boolean followsTrail(FollowMode mode) {
-        return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.Ancient || mode == FollowMode.Area;
+        return mode == FollowMode.Recent || mode == FollowMode.Old || mode == FollowMode.Ancient
+            || mode == FollowMode.Phase || mode == FollowMode.Area;
     }
 
     private int followRange() {
@@ -1148,6 +1153,7 @@ public class TrailFollower extends Module {
     }
 
     private int reachedChunks() {
+        if (currentMode() == FollowMode.Phase) return GOAL_REACHED_CHUNKS_PHASE;
         return inNether() ? GOAL_REACHED_CHUNKS_NETHER : GOAL_REACHED_CHUNKS_OVERWORLD;
     }
 

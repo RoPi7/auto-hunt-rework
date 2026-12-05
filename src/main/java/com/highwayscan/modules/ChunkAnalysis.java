@@ -2,6 +2,8 @@ package com.highwayscan.modules;
 
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.HighwayScanAddon;
+import com.highwayscan.data.ChunkPosSerializable;
+import com.highwayscan.data.PhasePrediction;
 import com.highwayscan.data.TrailGoals;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -37,6 +39,11 @@ import com.highwayscan.data.CaveDisturbances;
 import com.highwayscan.utils.Reactions;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.settings.IntSetting;
+import meteordevelopment.meteorclient.settings.ColorSetting;
+import meteordevelopment.meteorclient.settings.DoubleSetting;
+import meteordevelopment.meteorclient.utils.render.color.SettingColor;
+import meteordevelopment.meteorclient.events.render.Render3DEvent;
+import meteordevelopment.meteorclient.renderer.ShapeMode;
 import net.minecraft.block.PillarBlock;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
@@ -48,6 +55,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -263,8 +272,8 @@ public class ChunkAnalysis extends Module {
 
     private final Setting<Boolean> advancedEdgeAnalysis = sgEdge.add(new BoolSetting.Builder()
         .name("advancedEdgeAnalysis")
-        .description("In the nether, look for the largest connected stretch of air meeting solid across an edge instead of counting differing blocks.")
-        .defaultValue(false)
+        .description("In the nether, look for the largest connected stretch of air meeting solid across an edge instead of counting differing blocks. Phase trails are only predicted on from what this finds.")
+        .defaultValue(true)
         .build()
     );
 
@@ -284,6 +293,62 @@ public class ChunkAnalysis extends Module {
         .defaultValue(1500)
         .min(0)
         .sliderMax(10000)
+        .build()
+    );
+
+    private final Setting<Integer> phasePredictionReach = sgEdge.add(new IntSetting.Builder()
+        .name("phase-prediction-reach")
+        .description("How far past the ends of a phase trail, in chunks, it is predicted to go on at most. 0: not at all.")
+        .defaultValue(20)
+        .min(0)
+        .sliderMax(100)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Double> phasePredictionReachRatio = sgEdge.add(new DoubleSetting.Builder()
+        .name("phase-prediction-reach-ratio")
+        .description("And at most this share of how long the trail is as far as it has been seen: a short stretch says little about where it goes.")
+        .defaultValue(0.5)
+        .min(0)
+        .sliderMax(3)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Integer> phasePredictionMaxGapFill = sgEdge.add(new IntSetting.Builder()
+        .name("phase-prediction-max-gap-fill")
+        .description("How wide a gap between two found chunks of a phase trail, in chunks, the prediction closes. 0: none.")
+        .defaultValue(64)
+        .min(0)
+        .sliderMax(200)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Integer> phasePredictionSourceRadius = sgEdge.add(new IntSetting.Builder()
+        .name("phase-prediction-source-radius")
+        .description("How far round a chunk just found, in chunks, the others are looked for that make a trail with it.")
+        .defaultValue(140)
+        .min(10)
+        .sliderMax(200)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<Boolean> renderEdgeCandidates = sgEdge.add(new BoolSetting.Builder()
+        .name("edge-candidates")
+        .description("Draw, in the world, the stretch of blocks that made an edge a phase trail.")
+        .defaultValue(false)
+        .visible(advancedEdgeAnalysis::get)
+        .build()
+    );
+
+    private final Setting<SettingColor> edgeCandidateColor = sgEdge.add(new ColorSetting.Builder()
+        .name("edge-candidate-color")
+        .description("The colour of that stretch.")
+        .defaultValue(new SettingColor(255, 255, 255, 60))
+        .visible(() -> advancedEdgeAnalysis.get() && renderEdgeCandidates.get())
         .build()
     );
 
@@ -313,6 +378,7 @@ public class ChunkAnalysis extends Module {
         if (queueWorld.get() != mc.world) {
             toProcess.clear();
             pendingCaveScans.clear();
+            edgeCandidates.clear();
             queueWorld = new WeakReference<>(mc.world);
         }
     }
@@ -566,6 +632,7 @@ public class ChunkAnalysis extends Module {
         ArrayList<ChunkPos> processed = new ArrayList<>();
         int next = 0;
         boolean deep = deepAnalysis();
+        boolean edges = edgeScan();
 
         while (next < pending.size()) {
             if (budgeted && !processed.isEmpty() && System.nanoTime() > deadline) break;
@@ -580,6 +647,7 @@ public class ChunkAnalysis extends Module {
 
             analyzeChunk(pos);
             if (deep) deepAnalyze(pos);
+            if (edges) searchEdges(pos);
             processed.add(pos);
         }
 
@@ -600,6 +668,12 @@ public class ChunkAnalysis extends Module {
 
         if (deep) retryPendingCaveScans();
 
+        //where the account has been, a phase trail is done with. Every tick: a region read from disk in
+        //the meantime brings its goals back
+        if (ChunkLoading.playerPlaced()) {
+            chunkData().sweepPhaseGoals(mc.player.getChunkPos(), PHASE_GOAL_REMOVAL_DISTANCE, edges && predictsPhaseTrails());
+        }
+
         //the area scans read what the analysis above has just written, in an order of their own
         AreaAnalysis area = AreaAnalysis.get();
         if (area != null && area.isActive()) area.tick(mc.player.getChunkPos());
@@ -613,6 +687,13 @@ public class ChunkAnalysis extends Module {
     /** Whether any module that reads the deep pass is on. */
     private boolean deepAnalysis() {
         return active(PortalSkipDetector.class) || active(AreaAnalysis.class) || active(TrailFinder.class) || active(StashAlert.class);
+    }
+
+    /** Whether the edge scan for phase trails runs: for trail-finder, and for a trail-follower following them. */
+    private boolean edgeScan() {
+        if (active(TrailFinder.class)) return true;
+        TrailFollower follower = TrailFollower.get();
+        return follower != null && follower.isActive() && follower.currentMode() == TrailFollower.FollowMode.Phase;
     }
 
     private static boolean active(Class<? extends Module> type) {
@@ -635,8 +716,7 @@ public class ChunkAnalysis extends Module {
      * The readings the alert modules and the area scans work from, one column at a time from the
      * nether roof down: portals, the least gap between two spawnable blocks in any column (spawnless
      * areas), pillars lying on their side, flowing lava low down, suspicious air, the
-     * blocks portal-skip-detector watches for, mansions and bastions -- and the edge scan for phase
-     * trails while trail-finder is on.
+     * blocks portal-skip-detector watches for, mansions and bastions.
      */
     private void deepAnalyze(ChunkPos chunkPos) {
         WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
@@ -798,8 +878,6 @@ public class ChunkAnalysis extends Module {
                 pendingCaveScans.add(chunkPos);
             }
         }
-
-        if (finder.isActive()) searchEdges(chunkPos, chunk);
     }
 
     //how far round a chunk the checkout spots are ruled out
@@ -886,8 +964,9 @@ public class ChunkAnalysis extends Module {
     private final BlockPos.Mutable edgePos1 = new BlockPos.Mutable();
     private final BlockPos.Mutable edgePos2 = new BlockPos.Mutable();
 
-    private void searchEdges(ChunkPos chunkPos, WorldChunk chunk) {
-        if (edgeScanCalls.getOrDefault(chunkPos, 0) >= 4) return;
+    private void searchEdges(ChunkPos chunkPos) {
+        WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
+        if (chunk.isEmpty()) return;
 
         for (int[] side : new int[][]{{1, 0}, {-1, 0}, {0, -1}, {0, 1}}) {
             int nx = chunkPos.x + side[0];
@@ -914,7 +993,7 @@ public class ChunkAnalysis extends Module {
             edgeScanCalls.put(chunk, calls + 1);
 
             if (total > phaseChunkCutoff.get() && noOldGroundAround(chunk)) {
-                chunkData().putPhaseGoal(chunk, 1);
+                chunkData().putPhaseFound(chunk, false);
                 TrailFinder.get().pingOrDc(TrailFinder.Indicator.PhaseTrail, "Phase trail found", chunk);
             }
         }
@@ -981,37 +1060,84 @@ public class ChunkAnalysis extends Module {
             }
         }
 
-        if (!candidates.isEmpty() && largestConnectedVolume(candidates) > largestEdgeAreaSizeThresh.get()) {
-            //past any cutoff: the next scan of the chunk makes it a phase trail
+        List<BlockPos> largest = largestConnectedVolume(candidates);
+        if (largest.size() > largestEdgeAreaSizeThresh.get()) {
+            //past any cutoff: trail-finder hears of it as the edge is added up
             edgeIndicators.put(leftOrUp.getPos(), EDGE_DEFINITE);
-            chunkData().putPhaseGoal(leftOrUp.getPos(), 1);
+            if (renderEdgeCandidates.get()) keepEdgeCandidates(largest);
+
+            chunkData().putPhaseFound(leftOrUp.getPos(), true);
+            predictPhaseTrail(leftOrUp.getPos());
         }
 
         return count;
     }
 
-    //the size of the largest 6-way connected group of positions
-    private static int largestConnectedVolume(Set<BlockPos> positions) {
+    //how near the account, in chunks, a phase goal counts as flown over
+    private static final double PHASE_GOAL_REMOVAL_DISTANCE = 6;
+
+    private boolean predictsPhaseTrails() {
+        return advancedEdgeAnalysis.get() && PlayerUtils.getDimension() == Dimension.Nether;
+    }
+
+    /** Goals where the phase trail through a chunk just found is expected to run -- see PhasePrediction. */
+    private void predictPhaseTrail(ChunkPos chunk) {
+        Set<ChunkPosSerializable> predicted = PhasePrediction.predict(
+            new ChunkPosSerializable(chunk),
+            chunkData().definitePhaseNear(chunk, phasePredictionSourceRadius.get()),
+            new PhasePrediction.Limits(phasePredictionReach.get(), phasePredictionReachRatio.get(), phasePredictionMaxGapFill.get()),
+            p -> chunkData().phaseKnown(p.toChunkPos()));
+
+        if (predicted.isEmpty()) return;
+        for (ChunkPosSerializable p : predicted) chunkData().putPhaseGoal(p.toChunkPos());
+        chat.debug("[ChunkAnalysis] phase trail at " + chunk + " predicted on over " + predicted.size() + " chunks");
+    }
+
+    //the blocks edge-candidates draws, the oldest going once there are too many
+    private static final int MAX_EDGE_CANDIDATES = 4096;
+    private static final int EDGE_CANDIDATE_DISTANCE = 32 * 16;
+    private final Set<BlockPos> edgeCandidates = new LinkedHashSet<>();
+
+    private void keepEdgeCandidates(List<BlockPos> blocks) {
+        edgeCandidates.addAll(blocks);
+        Iterator<BlockPos> oldest = edgeCandidates.iterator();
+        for (int over = edgeCandidates.size() - MAX_EDGE_CANDIDATES; over > 0; over--) {
+            oldest.next();
+            oldest.remove();
+        }
+    }
+
+    @EventHandler
+    private void onRender(Render3DEvent event) {
+        if (!renderEdgeCandidates.get() || mc.player == null) return;
+        BlockPos at = mc.player.getBlockPos();
+        for (BlockPos pos : edgeCandidates) {
+            if (at.isWithinDistance(pos, EDGE_CANDIDATE_DISTANCE)) event.renderer.box(pos, edgeCandidateColor.get(), edgeCandidateColor.get(), ShapeMode.Both, 0);
+        }
+    }
+
+    //the largest 6-way connected group of positions
+    private static List<BlockPos> largestConnectedVolume(Set<BlockPos> positions) {
         Set<BlockPos> visited = new HashSet<>();
-        int largest = 0;
+        List<BlockPos> largest = List.of();
 
         for (BlockPos start : positions) {
             if (!visited.add(start)) continue;
 
-            int size = 0;
+            List<BlockPos> group = new ArrayList<>();
             ArrayDeque<BlockPos> queue = new ArrayDeque<>();
             queue.add(start);
 
             while (!queue.isEmpty()) {
                 BlockPos current = queue.poll();
-                size++;
+                group.add(current);
                 for (Direction dir : Direction.values()) {
                     BlockPos neighbour = current.offset(dir);
                     if (positions.contains(neighbour) && visited.add(neighbour)) queue.add(neighbour);
                 }
             }
 
-            largest = Math.max(largest, size);
+            if (group.size() > largest.size()) largest = group;
         }
 
         return largest;

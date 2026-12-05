@@ -380,7 +380,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderEdges = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-edges")
-        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up (while trail-finder is on): for phase trails and similar.")
+        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up (while trail-finder is on or trail-follower follows phase trails): for phase trails and similar.")
         .defaultValue(true)
         .build()
     );
@@ -671,7 +671,14 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderPhaseTrails = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-phase-trails")
-        .description("Shows the phase trail chunks trail-finder's edge scan found.")
+        .description("Shows the chunks chunk-analysis's edge scan found a phase trail in, dimmer once flown over.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> renderPhasePredictions = sgAnalysis.add(new BoolSetting.Builder()
+        .name("render-phase-predictions")
+        .description("Shows the chunks a phase trail is predicted to run through, until they are flown over.")
         .defaultValue(true)
         .build()
     );
@@ -933,6 +940,13 @@ public class ChunkRadar extends HudElement {
         .name("phase-trail-color")
         .description("Color of phase trail chunks.")
         .defaultValue(new SettingColor(59, 228, 0, 200))
+        .build()
+    );
+
+    private final Setting<SettingColor> phasePredictionColor = sgAnalysisColors.add(new ColorSetting.Builder()
+        .name("phase-prediction-color")
+        .description("Color of the chunks a phase trail is predicted to run through.")
+        .defaultValue(new SettingColor(0, 200, 170, 120))
         .build()
     );
 
@@ -1728,7 +1742,25 @@ public class ChunkRadar extends HudElement {
         }
 
         if (renderPortals.get()) emitFlat(p, region, region.portals, v -> v > 0, true, portalColor.get());
-        if (renderPhaseTrails.get()) emitFlat(p, region, region.goalsPhase, v -> v > 0, true, phaseTrailColor.get());
+        emitPhaseTrails(p, region);
+    }
+
+    /** Phase trails: the chunks they were found in, at half the opacity once flown over, and the predicted ones still to fly to. */
+    private void emitPhaseTrails(Pass p, ChunkDataRegion region) {
+        if (renderPhasePredictions.get()) {
+            Color col = phasePredictionColor.get();
+            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.goalsPhase.entrySet()) {
+                if (entry.getValue() > 0 && !region.phaseFound.containsKey(entry.getKey())) p.quad(entry.getKey(), col);
+            }
+        }
+
+        if (renderPhaseTrails.get()) {
+            Color col = phaseTrailColor.get();
+            Color flown = new Color(col.r, col.g, col.b, col.a / 2);
+            for (ChunkPosSerializable chunk : region.phaseFound.keySet()) {
+                p.quad(chunk, region.goalsPhase.getOrDefault(chunk, 0) > 0 ? col : flown);
+            }
+        }
     }
 
     /** One flat colour wherever the value passes; with onNewChunks off, only on chunks that were already loaded. */

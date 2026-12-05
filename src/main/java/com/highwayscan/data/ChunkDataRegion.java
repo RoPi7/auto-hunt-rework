@@ -23,7 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * What the highway scan and the trail follower read: terrainAge is 0 (ancient: no marker block from
  * 1.12 or later), 1 (a 1.12-era marker block) or 2 (a 1.19+ marker block). oldChunks is 1 for a
  * chunk that had already been generated when it arrived and 0 for one generated for the account.
- * The goal maps hold a positive number for a goal still to be flown to.
+ * The goal maps hold a positive number for a goal still to be flown to; goalsPhase also 0, for ground
+ * the account has been over, which no phase goal comes back on.
  *
  * The rest is the deeper analysis behind portal-skip-detector, area-analysis and trail-finder: the
  * portals seen, the chunks lava was still flowing in, the phase trail chunks, and the area scans'
@@ -49,11 +50,14 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> portals;
     //lava (or water) was still flowing in it: ground somebody has changed lately
     public ConcurrentHashMap<ChunkPosSerializable, Integer> unfinishedChunks;
-    //an edge between it and a neighbour that does not line up: a phase trail
+    //the phase trails still to be flown along: where one was found and where one is predicted to run
     public ConcurrentHashMap<ChunkPosSerializable, Integer> goalsPhase;
 
     //--- the deeper analysis, on disk only ----------------------------------------------------------
     public ConcurrentHashMap<ChunkPosSerializable, Integer> leastSpawnlessStretch;
+    //the chunks a phase trail was really found in -- an edge between it and a neighbour that does not
+    //line up: 1 by the blocks counted, 2 by the advanced scan, which the predictions are made from
+    public ConcurrentHashMap<ChunkPosSerializable, Integer> phaseFound;
     //how many cave-air disturbances an old nether chunk has, where they mark it -- see CaveDisturbances
     public ConcurrentHashMap<ChunkPosSerializable, Integer> caveDisturbances;
     //the suspicious readings, one map each (they shared one, suspiciousDungeons, before) -- see
