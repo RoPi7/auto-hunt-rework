@@ -59,7 +59,7 @@ public final class SkipFlight {
     private static final long EMPTY_RETRY_MS = 30_000;
 
     /** Everything a plan is made by. A route made by other settings than the present ones is thrown away. */
-    private record Params(TrailFollower.FollowMode mode, EnumSet<Kind> targets, List<Double> weights, double gapWeight,
+    private record Params(boolean area1d12, boolean newKinds, EnumSet<Kind> targets, List<Double> weights, double gapWeight,
                           int clusterGap, int pathGap, int range, double normal, double high, double veryHigh,
                           SusLevels rings, boolean checkoutsOn1d12) {
     }
@@ -152,9 +152,12 @@ public final class SkipFlight {
         return route.aim(mc.player.getX(), mc.player.getZ());
     }
 
-    /** With every decision: plans taken up and asked for. */
-    Answer decide(TrailFollower.FollowMode mode) {
-        Params now = readParams(mode);
+    /**
+     * With every decision: plans taken up and asked for. area1d12 flies Skip's targets, newKinds
+     * SkipNew's; both, as a priority level of the two, flies them on one route.
+     */
+    Answer decide(boolean area1d12, boolean newKinds) {
+        Params now = readParams(area1d12, newKinds);
         if (!now.equals(params)) {
             if (params != null) chat.debug("[TrailFollower] the skip settings changed -- planning afresh");
             discardRoute();
@@ -223,11 +226,10 @@ public final class SkipFlight {
 
     //--- planning ----------------------------------------------------------------------------------------------
 
-    private Params readParams(TrailFollower.FollowMode mode) {
+    private Params readParams(boolean area1d12, boolean newKinds) {
         EnumSet<Kind> targets = EnumSet.noneOf(Kind.class);
-        if (mode == TrailFollower.FollowMode.Skip) {
-            targets.add(Kind.Area1d12);
-        } else {
+        if (area1d12) targets.add(Kind.Area1d12);
+        if (newKinds) {
             if (f.clusterVeryHighSus.get()) targets.add(Kind.VeryHighSus);
             if (f.clusterHighSus.get()) targets.add(Kind.HighSus);
             if (f.clusterNormalSus.get()) targets.add(Kind.NormalSus);
@@ -252,7 +254,7 @@ public final class SkipFlight {
 
         double normal = f.skipNormalSusLvl.get();
         PortalSkipDetector detector = PortalSkipDetector.get();
-        return new Params(mode, targets, weights, f.weightGap.get(), f.skipClusterGap.get(), f.skipPathGap.get(), f.skipRange.get(),
+        return new Params(area1d12, newKinds, targets, weights, f.weightGap.get(), f.skipClusterGap.get(), f.skipPathGap.get(), f.skipRange.get(),
             normal, f.skipHighSusLvl.get(), detector.veryHighSusLvlThresh.get(), detector.ringsOver(normal), !f.ignoreAreasOn1d12.get());
     }
 
@@ -264,18 +266,8 @@ public final class SkipFlight {
         if (planning) return;
 
         Params p = params;
-        List<ChunkDataRegion> regions = new ArrayList<>();
-        boolean loaded = true;
-
-        int reach = p.range() + Kinds.RIM;
-        for (int rx = RegionPos.toRegionCoord(from.x() - reach); rx <= RegionPos.toRegionCoord(from.x() + reach); rx++) {
-            for (int rz = RegionPos.toRegionCoord(from.z() - reach); rz <= RegionPos.toRegionCoord(from.z() + reach); rz++) {
-                ChunkDataRegion region = chunkData().regionIfLoaded(new RegionPos(rx, rz), Dimension.Nether);
-                if (region == null) loaded = false;
-                else regions.add(region);
-            }
-        }
-        if (!loaded) return;
+        List<ChunkDataRegion> regions = regionsAround(from, p.range());
+        if (regions == null) return;
 
         planning = true;
         int forRoute = generation;
@@ -294,20 +286,124 @@ public final class SkipFlight {
         });
     }
 
-    /** The nether data in range read into cells, and the route over them. Off the client thread; the regions' maps are concurrent. */
-    private static Result plan(Params p, List<ChunkDataRegion> regions, Cell from, Set<Cell> leaveOut, boolean append, int generation) {
-        boolean skip1d12 = p.mode() == TrailFollower.FollowMode.Skip;
+    /** The nether regions a plan from a cell reads, or null while one of them is still being read in, which asking starts. */
+    private List<ChunkDataRegion> regionsAround(Cell from, int range) {
+        List<ChunkDataRegion> regions = new ArrayList<>();
+        boolean loaded = true;
 
+        int reach = range + Kinds.RIM;
+        for (int rx = RegionPos.toRegionCoord(from.x() - reach); rx <= RegionPos.toRegionCoord(from.x() + reach); rx++) {
+            for (int rz = RegionPos.toRegionCoord(from.z() - reach); rz <= RegionPos.toRegionCoord(from.z() + reach); rz++) {
+                ChunkDataRegion region = chunkData().regionIfLoaded(new RegionPos(rx, rz), Dimension.Nether);
+                if (region == null) loaded = false;
+                else regions.add(region);
+            }
+        }
+
+        return loaded ? regions : null;
+    }
+
+    private static Kinds read(Params p, List<ChunkDataRegion> regions, Cell from) {
         Kinds kinds = new Kinds(from, p.range());
         for (ChunkDataRegion region : regions) {
-            if (skip1d12) kinds.read1d12(region);
-            else kinds.read(region, p);
+            if (p.area1d12()) kinds.read1d12(region);
+            if (p.newKinds()) kinds.read(region, p);
         }
-        if (!skip1d12) kinds.findTrailCenters();
+        if (p.newKinds()) kinds.findTrailCenters();
         for (ChunkDataRegion region : regions) kinds.dropSeen(region);
+        return kinds;
+    }
 
-        int targetBits = 0;
-        for (Kind kind : p.targets()) targetBits |= 1 << kind.ordinal();
+    //--- how near the nearest target is, for trail-follower's priority levels ---------------------------------
+
+    //how long a look holds, and how many cells the account may get from where it was made
+    private static final long PROBE_MS = 15_000;
+    private static final int PROBE_MOVED_CELLS = 4;
+
+    //what a look found: the target nearest the cell it was made from, null for none
+    private record Probe(Params params, Cell from, long at, Cell nearest) {
+    }
+
+    private volatile Probe probe = null;
+    private volatile boolean probing = false;
+
+    /**
+     * How far, in blocks, the nearest target of the given skip modes lies from the account, of those
+     * within skip-range: MAX_VALUE for none, NaN while that is not known yet. Looked up in the
+     * background, and again once the last look is old or was made some way off.
+     */
+    double nearestTarget(boolean area1d12, boolean newKinds) {
+        Params p = readParams(area1d12, newKinds);
+        Cell here = SkipRoute.cellOf(mc.player.getX(), mc.player.getZ());
+
+        Probe known = probe;
+        if (known != null && !known.params().equals(p)) known = null;
+
+        boolean fresh = known != null && System.currentTimeMillis() - known.at() < PROBE_MS
+            && Math.max(Math.abs(known.from().x() - here.x()), Math.abs(known.from().z() - here.z())) <= PROBE_MOVED_CELLS;
+        if (!fresh) startProbe(p, here);
+
+        if (known == null) return Double.NaN;
+        if (known.nearest() == null) return Double.MAX_VALUE;
+
+        double half = SkipRoute.CELL_BLOCKS / 2.0;
+        return Math.hypot(known.nearest().x() * SkipRoute.CELL_BLOCKS + half - mc.player.getX(),
+            known.nearest().z() * SkipRoute.CELL_BLOCKS + half - mc.player.getZ());
+    }
+
+    /** A plan from the account came back empty: so does the look, until the next one is made. */
+    void noteNothingLeft(boolean area1d12, boolean newKinds) {
+        probe = new Probe(readParams(area1d12, newKinds), SkipRoute.cellOf(mc.player.getX(), mc.player.getZ()), System.currentTimeMillis(), null);
+    }
+
+    private void startProbe(Params p, Cell from) {
+        if (probing) return;
+        List<ChunkDataRegion> regions = regionsAround(from, p.range());
+        if (regions == null) return;
+
+        probing = true;
+        Set<Cell> leaveOut = new HashSet<>(setAside);
+
+        MeteorExecutor.execute(() -> {
+            try {
+                Kinds kinds = read(p, regions, from);
+                int targetBits = targetBits(p);
+                Cell nearest = null;
+                double best = Double.MAX_VALUE;
+
+                for (int z = from.z() - p.range(); z <= from.z() + p.range(); z++) {
+                    for (int x = from.x() - p.range(); x <= from.x() + p.range(); x++) {
+                        if ((kinds.at(x, z) & targetBits) == 0) continue;
+                        Cell cell = new Cell(x, z);
+                        if (leaveOut.contains(cell)) continue;
+                        double distance = Math.hypot(x - from.x(), z - from.z());
+                        if (distance < best) {
+                            best = distance;
+                            nearest = cell;
+                        }
+                    }
+                }
+
+                probe = new Probe(p, from, System.currentTimeMillis(), nearest);
+            } catch (RuntimeException e) {
+                HighwayScanAddon.LOG.error("TrailFollower: looking for skip targets failed", e);
+            } finally {
+                probing = false;
+            }
+        });
+    }
+
+    private static int targetBits(Params p) {
+        int bits = 0;
+        for (Kind kind : p.targets()) bits |= 1 << kind.ordinal();
+        return bits;
+    }
+
+    /** The nether data in range read into cells, and the route over them. Off the client thread; the regions' maps are concurrent. */
+    private static Result plan(Params p, List<ChunkDataRegion> regions, Cell from, Set<Cell> leaveOut, boolean append, int generation) {
+        Kinds kinds = read(p, regions, from);
+
+        int targetBits = targetBits(p);
 
         Set<Cell> targets = new HashSet<>();
         List<KindCell> found = new ArrayList<>();

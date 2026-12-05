@@ -245,7 +245,23 @@ decides; in between it flies.
     planned afresh when the skip settings change, the account is more than 768 blocks off it, or it got
     no nearer to a stop for `backtrack-timeout-seconds`, which leaves that stop out for the run. With
     nothing left in range `lost-behaviour` decides.
-- Not ported: the priority system, MakePortal and the home dimension,
+- **Priority** (`increase-priority`, off): priority levels instead of the follow mode, the old hunt's
+  priority system. Each mode gets a number per dimension (`priority-dimension` switches which ones the
+  settings show; the end goes by the overworld's): `priority-recent-*` and `priority-1d12-*` 10,
+  `priority-ancient-*`, `priority-phase-*` and `priority-line-*` 0, and in the overworld
+  `priority-old-skips-overworld` (Skip) 0 and `priority-new-skips-overworld` (SkipNew) 5. 0 leaves a
+  mode out; the modes sharing a number are a level. With every decision: a higher level than the one
+  being followed takes over once something of it is within `priority-promote-range-*` (512 blocks; 0
+  is max-follow-range; never more than max-backtrack-range); otherwise the level being followed keeps
+  its turn while it has anything left; and only then are the levels asked from the top. Within a level
+  the trails go first, their goals in one pool, while any are within max-backtrack-range; then Skip and
+  SkipNew, flown on one route when they share a number (whether one has a target is looked up in the
+  background every 15 s); then the line, which always has something ahead, so no level below it is
+  reached. With nothing at any level, the dimension's follow mode. A change of level drops whatever was
+  going on and says so in chat; the module list shows the level as `P<n>`. The old unfollowed-1.12 and
+  separate trail-centre sources are not here: new has no unfollowed-1.12 goals, and the trail centres
+  are SkipNew's.
+- Not ported: MakePortal and the home dimension,
   explore-areas-overworld.
 
 ### Lava escape

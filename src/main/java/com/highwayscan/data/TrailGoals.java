@@ -6,7 +6,9 @@ import meteordevelopment.meteorclient.utils.world.Dimension;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
 
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -69,6 +71,27 @@ public final class TrailGoals {
         return map;
     }
 
+    private record CachedSet(long version, Dimension dimension, Map<ChunkPos, Integer> map) {}
+
+    private final ConcurrentHashMap<Set<Source>, CachedSet> setCaches = new ConcurrentHashMap<>();
+
+    /** The goals of several sources together -- a priority level of trail-follower's -- shared and read-only like those of one. */
+    public Map<ChunkPos, Integer> goals(Set<Source> sources) {
+        if (sources.size() == 1) return goals(sources.iterator().next());
+
+        long version = chunkData.goalDataVersion();
+        Dimension dimension = PlayerUtils.getDimension();
+
+        CachedSet cached = setCaches.get(sources);
+        if (cached != null && cached.version() == version && cached.dimension() == dimension) return cached.map();
+
+        Map<ChunkPos, Integer> map = new ConcurrentHashMap<>();
+        for (Source source : sources) map.putAll(goals(source));
+
+        setCaches.put(EnumSet.copyOf(sources), new CachedSet(version, dimension, map));
+        return map;
+    }
+
     /** How many goals the last close-goal search found within range, for whoever asks what is out there. */
     public int goalsInRange = 0;
 
@@ -112,6 +135,11 @@ public final class TrailGoals {
      */
     public ChunkPos investigationGoal(ChunkPos from, double yaw, Source source, double minRange, double maxRange,
                                       double minAngle, boolean passLeft, boolean passRight, Predicate<ChunkPos> skip) {
+        return investigationGoal(from, yaw, EnumSet.of(source), minRange, maxRange, minAngle, passLeft, passRight, skip);
+    }
+
+    public ChunkPos investigationGoal(ChunkPos from, double yaw, Set<Source> source, double minRange, double maxRange,
+                                      double minAngle, boolean passLeft, boolean passRight, Predicate<ChunkPos> skip) {
         double fromX = from.getCenterX();
         double fromZ = from.getCenterZ();
 
@@ -151,6 +179,10 @@ public final class TrailGoals {
      * account and not skipped. Null when there is none.
      */
     public ChunkPos closeGoal(double yaw, Source source, double minRange, double maxRange, Predicate<ChunkPos> skip) {
+        return closeGoal(yaw, EnumSet.of(source), minRange, maxRange, skip);
+    }
+
+    public ChunkPos closeGoal(double yaw, Set<Source> source, double minRange, double maxRange, Predicate<ChunkPos> skip) {
         if (mc.player == null) return null;
 
         double playerX = mc.player.getX();
@@ -188,7 +220,7 @@ public final class TrailGoals {
      * nearest their average position, so a single stray goal off to the side does not swing the
      * account round. averageRadius 0 is the plain close goal. Counts goalsInRange like closeGoal.
      */
-    public ChunkPos closeGoal(double yaw, Source source, double minRange, double maxRange, Predicate<ChunkPos> skip, double averageRadius) {
+    public ChunkPos closeGoal(double yaw, Set<Source> source, double minRange, double maxRange, Predicate<ChunkPos> skip, double averageRadius) {
         ChunkPos best = closeGoal(yaw, source, minRange, maxRange, skip);
         if (best == null || averageRadius <= 0 || mc.player == null) return best;
 
@@ -229,7 +261,7 @@ public final class TrailGoals {
     }
 
     /** The goal of a source nearest the account within maxRange blocks, not skipped; null when there is none. */
-    public ChunkPos nearestGoal(Source source, double maxRange, Predicate<ChunkPos> skip) {
+    public ChunkPos nearestGoal(Set<Source> source, double maxRange, Predicate<ChunkPos> skip) {
         if (mc.player == null) return null;
         return nearestTo(source, mc.player.getX(), mc.player.getZ(), maxRange, skip);
     }
@@ -239,6 +271,10 @@ public final class TrailGoals {
      * skipped; null when there is none.
      */
     public ChunkPos nearestTo(Source source, double x, double z, double maxRange, Predicate<ChunkPos> skip) {
+        return nearestTo(EnumSet.of(source), x, z, maxRange, skip);
+    }
+
+    public ChunkPos nearestTo(Set<Source> source, double x, double z, double maxRange, Predicate<ChunkPos> skip) {
         if (mc.player == null) return null;
 
         double playerX = mc.player.getX();

@@ -55,6 +55,7 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -93,6 +94,7 @@ public class TrailFollower extends Module {
     public final SettingGroup sgSkip = settings.createGroup("Skip");
     public final SettingGroup sgArea = settings.createGroup("Player goal, area, spiral, grid");
     public final SettingGroup sgLine = settings.createGroup("Line");
+    public final SettingGroup sgPriority = settings.createGroup("Priority");
     public final SettingGroup sgStuck = settings.createGroup("Stuck handling");
     public final SettingGroup sgSupplies = settings.createGroup("Supplies");
     public final SettingGroup sgSafety = settings.createGroup("Safety");
@@ -163,7 +165,7 @@ public class TrailFollower extends Module {
 
     public final Setting<FollowMode> netherFollowMode = sgGeneral.add(new EnumSetting.Builder<FollowMode>()
         .name("nether-follow-mode")
-        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. Phase: phase trails, where they were found and where they are predicted to go on (chunk-analysis's Edge scan group). PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail.")
+        .description("What to follow in the nether. Recent, Old and Ancient: the trail goals of the recent, 1.12 or ancient trail. Phase: phase trails, where they were found and where they are predicted to go on (chunk-analysis's Edge scan group). PlayerGoal: player-goal-x/z. Area: the recent trail's goals nearest area-x/z. Spiral, Grid: patterns round area-x/z. Line: the line of the Line group. Passive: no decisions, only the website's goal. Stay: stand. Skip and SkipNew are for the overworld; here they follow the recent trail. increase-priority (Priority group) follows priority levels instead.")
         .defaultValue(FollowMode.Recent)
         .build()
     );
@@ -174,6 +176,67 @@ public class TrailFollower extends Module {
         .defaultValue(FollowMode.Recent)
         .build()
     );
+
+    // Priority
+
+    /** Which dimension's priority numbers the settings show: a view switch, the follower goes by the dimension it is in. */
+    public enum PriorityDimension { Overworld, Nether }
+
+    public final Setting<Boolean> increasePriority = sgPriority.add(new BoolSetting.Builder()
+        .name("increase-priority")
+        .description("Follow priority levels instead of the follow mode: of the modes given a number below, the highest level -- the modes sharing a number, followed together -- with something to follow. A higher level takes over once something of it comes within priority-promote-range. With nothing at any level, the dimension's follow mode.")
+        .defaultValue(false)
+        .build()
+    );
+
+    public final Setting<PriorityDimension> priorityDimension = sgPriority.add(new EnumSetting.Builder<PriorityDimension>()
+        .name("priority-dimension")
+        .description("Which dimension's priority numbers the settings below show. The follower goes by the dimension it is in; the end by the overworld's.")
+        .defaultValue(PriorityDimension.Nether)
+        .build()
+    );
+
+    private static final String PRIORITY_DESCRIPTION = "0 leaves it out. Higher is followed first; modes sharing a number are followed together.";
+
+    private Setting<Integer> priority(String name, int defaultValue, PriorityDimension dimension, String more) {
+        return sgPriority.add(new IntSetting.Builder()
+            .name(name)
+            .description(PRIORITY_DESCRIPTION + more)
+            .defaultValue(defaultValue)
+            .min(0)
+            .sliderMax(20)
+            .visible(() -> priorityDimension.get() == dimension)
+            .build()
+        );
+    }
+
+    private Setting<Integer> promoteRange(String name, PriorityDimension dimension) {
+        return sgPriority.add(new IntSetting.Builder()
+            .name(name)
+            .description("How near, in blocks, something of a higher priority level has to come for it to take over from the level being followed. 0: max-follow-range. Never more than max-backtrack-range.")
+            .defaultValue(512)
+            .min(0)
+            .sliderMax(3000)
+            .visible(() -> priorityDimension.get() == dimension)
+            .build()
+        );
+    }
+
+    public final Setting<Integer> priorityRecentNether = priority("priority-recent-nether", 10, PriorityDimension.Nether, "");
+    public final Setting<Integer> priority1d12Nether = priority("priority-1d12-nether", 10, PriorityDimension.Nether, "");
+    public final Setting<Integer> priorityAncientNether = priority("priority-ancient-nether", 0, PriorityDimension.Nether, "");
+    public final Setting<Integer> priorityPhaseNether = priority("priority-phase-nether", 0, PriorityDimension.Nether, "");
+    public final Setting<Integer> priorityLineNether = priority("priority-line-nether", 0, PriorityDimension.Nether, " The line always has something ahead: no level below it is reached.");
+    public final Setting<Integer> priorityPromoteRangeNether = promoteRange("priority-promote-range-nether", PriorityDimension.Nether);
+
+    public final Setting<Integer> priorityRecentOw = priority("priority-recent-overworld", 10, PriorityDimension.Overworld, "");
+    public final Setting<Integer> priority1d12Ow = priority("priority-1d12-overworld", 10, PriorityDimension.Overworld, "");
+    public final Setting<Integer> priorityAncientOw = priority("priority-ancient-overworld", 0, PriorityDimension.Overworld, "");
+    public final Setting<Integer> priorityPhaseOw = priority("priority-phase-overworld", 0, PriorityDimension.Overworld, "");
+    public final Setting<Integer> priorityLineOw = priority("priority-line-overworld", 0, PriorityDimension.Overworld, " The line always has something ahead: no level below it is reached.");
+    public final Setting<Integer> prioritySkipOw = priority("priority-old-skips-overworld", 0, PriorityDimension.Overworld, " Skip. Overworld only.");
+    public final Setting<Integer> prioritySkipNewOw = priority("priority-new-skips-overworld", 5, PriorityDimension.Overworld, " SkipNew; sharing a number with Skip, both are flown on one route. Overworld only.");
+    public final Setting<Integer> priorityPromoteRangeOw = promoteRange("priority-promote-range-overworld", PriorityDimension.Overworld);
 
     public final Setting<Boolean> useInvestigate = sgGeneral.add(new BoolSetting.Builder()
         .name("use-investigate")
@@ -1071,6 +1134,9 @@ public class TrailFollower extends Module {
     //the skip modes' route -- the radar draws it
     public final SkipFlight skip = new SkipFlight(this, chat);
 
+    //increase-priority's levels
+    final Priorities priorities = new Priorities(this, chat);
+
     /** This module's chat switches, for the helpers that speak while it is on. */
     public ChatLog chatLog() {
         return chat;
@@ -1123,8 +1189,14 @@ public class TrailFollower extends Module {
     //the mode of the last tick: as the world is left there may already be another one
     private FollowMode modeBefore = null;
 
-    /** The follow mode of the dimension the account is in. The skip modes are the overworld's alone: elsewhere they are Recent. */
+    /** What is followed: what the priority level being followed comes to, with increase-priority, else the dimension's follow mode. */
     public FollowMode currentMode() {
+        FollowMode level = increasePriority.get() ? priorities.mode() : null;
+        return level != null ? level : dimensionMode();
+    }
+
+    /** The follow mode of the dimension the account is in. The skip modes are the overworld's alone: elsewhere they are Recent. */
+    public FollowMode dimensionMode() {
         FollowMode mode = inNether() ? netherFollowMode.get() : overworldFollowMode.get();
         return isSkip(mode) && PlayerUtils.getDimension() != Dimension.Overworld ? FollowMode.Recent : mode;
     }
@@ -1133,13 +1205,17 @@ public class TrailFollower extends Module {
         return mode == FollowMode.Skip || mode == FollowMode.SkipNew;
     }
 
-    private static TrailGoals.Source sourceOf(FollowMode mode) {
-        return switch (mode) {
+    /** The trail goals a mode follows: a priority level's merged trails, while the mode stands for them, else the mode's own. */
+    private Set<TrailGoals.Source> sourcesOf(FollowMode mode) {
+        Set<TrailGoals.Source> level = increasePriority.get() && mode == priorities.mode() ? priorities.trails() : null;
+        if (level != null) return level;
+
+        return EnumSet.of(switch (mode) {
             case Old -> TrailGoals.Source.Old;
             case Ancient -> TrailGoals.Source.Ancient;
             case Phase -> TrailGoals.Source.Phase;
             default -> TrailGoals.Source.Recent;
-        };
+        });
     }
 
     /** Whether a mode follows trail goals: the ones the follow, backtrack and investigate ranges apply to. */
@@ -1148,12 +1224,15 @@ public class TrailFollower extends Module {
             || mode == FollowMode.Phase || mode == FollowMode.Area;
     }
 
-    private int followRange() {
+    int followRange() {
         return inNether() ? maxFollowRange.get() : maxFollowRangeOw.get();
     }
 
     private int reachedChunks() {
-        if (currentMode() == FollowMode.Phase) return GOAL_REACHED_CHUNKS_PHASE;
+        //a phase goal, also among the other trails of a priority level
+        Set<TrailGoals.Source> sources = sourcesOf(currentMode());
+        if (followsTrail(currentMode()) && sources.contains(TrailGoals.Source.Phase)
+            && (sources.size() == 1 || goal != null && trails().goals(TrailGoals.Source.Phase).containsKey(goal))) return GOAL_REACHED_CHUNKS_PHASE;
         return inNether() ? GOAL_REACHED_CHUNKS_NETHER : GOAL_REACHED_CHUNKS_OVERWORLD;
     }
 
@@ -1273,6 +1352,7 @@ public class TrailFollower extends Module {
         lineHold = LineHold.None;
         route.clear();
         skip.reset();
+        priorities.reset();
         skipDriving = false;
         checkoutTries.clear();
         travelBearings.clear();
@@ -1325,6 +1405,7 @@ public class TrailFollower extends Module {
 
         JsonObject o = new JsonObject();
         o.addProperty("mode", (modeBefore == null ? overworldFollowMode.get() : modeBefore).name());
+        if (priorities.active() != null) o.addProperty("level", priorities.active().number());
         o.addProperty("status", status.name());
         StateJson.put(o, "goal", goal);
         StateJson.put(o, "stuckGoal", stuckGoal);
@@ -1357,7 +1438,11 @@ public class TrailFollower extends Module {
         //without the regear it was for, the shortage gets its regear afresh
         regearTried = regearing && StateJson.bool(o, "regearTried");
 
-        if (StateJson.constant(o, "mode", FollowMode.class, null) != currentMode()) return null;
+        FollowMode savedMode = StateJson.constant(o, "mode", FollowMode.class, null);
+        if (increasePriority.get() && savedMode != null && o.has("level") && o.get("level").isJsonPrimitive()) {
+            priorities.restore(o.get("level").getAsInt(), savedMode);
+        }
+        if (savedMode != currentMode()) return null;
 
         setAside.addAll(StateJson.chunks(o, "setAside"));
         skip.setAside(StateJson.chunks(o, "skipSetAside"));
@@ -1724,6 +1809,12 @@ public class TrailFollower extends Module {
         //where the stuck handling sent an account stuck in the air is flown to the end, whatever the mode
         if (holdStuckGoal()) return;
 
+        //the priority level to follow, and what was going on dropped when it is another one
+        if (increasePriority.get() && priorities.pick()) {
+            levelChanged();
+            mode = currentMode();
+        }
+
         //the soft stuck only means something to the trail modes, which follow afresh after it
         if (status == Status.Stuck && !followsTrail(mode)) status = Status.Following;
 
@@ -1750,6 +1841,20 @@ public class TrailFollower extends Module {
             betweenGoals = true;
             intervalCounter = scanInterval.get();
         }
+    }
+
+    /** Another priority level, or another mode of it: whatever the one before had going is put down. */
+    private void levelChanged() {
+        status = Status.Following;
+        goal = null;
+        returnGoal = null;
+        returnArea.clear();
+        investigateInitialGoalReached = false;
+        skipDriving = false;
+        lineGoals.clear();
+        lineHold = LineHold.None;
+        pickedRandomDirection = false;
+        route.clear();
     }
 
     //the goal TrailUnstuck sent an account stuck in the air to -- midair-stuck-blocks along the
@@ -1869,7 +1974,12 @@ public class TrailFollower extends Module {
             resetBacktrackWatch();
         }
 
-        switch (skip.decide(mode)) {
+        //a priority level flies its skip modes on one route
+        Priorities.Level level = increasePriority.get() ? priorities.active() : null;
+        boolean area1d12 = level != null && level.skips() ? level.skip1d12() : mode == FollowMode.Skip;
+        boolean newKinds = level != null && level.skips() ? level.skipNew() : mode == FollowMode.SkipNew;
+
+        switch (skip.decide(area1d12, newKinds)) {
             case Flying -> {
                 if (status == Status.Lost) chat.important("[TrailFollower] something to skip to again");
                 status = Status.Following;
@@ -1884,6 +1994,14 @@ public class TrailFollower extends Module {
                 intervalCounter = Math.max(0, scanInterval.get() - SKIP_PLANNING_TICKS);
             }
             case NothingLeft -> {
+                //a priority level with nothing left to skip to: the next decision, at once, picks another
+                if (level != null) {
+                    skip.noteNothingLeft(area1d12, newKinds);
+                    chat.debug("[TrailFollower] nothing left to skip to on priority level " + level.number());
+                    goal = null;
+                    intervalCounter = scanInterval.get();
+                    return;
+                }
                 status = Status.Lost;
                 switch (lostBehaviour.get()) {
                     case LogOff -> disconnect("lost: nothing left to skip to within " + skipRange.get() * SkipRoute.CELL_BLOCKS + " blocks");
@@ -2210,7 +2328,7 @@ public class TrailFollower extends Module {
     }
 
     //the skips every pick shares: goals set aside, and the investigate radius while one is under way
-    private boolean skipped(ChunkPos chunk) {
+    boolean skipped(ChunkPos chunk) {
         return setAside.contains(chunk) || outsideInvestigateRadius(chunk);
     }
 
@@ -2223,7 +2341,7 @@ public class TrailFollower extends Module {
         }
 
         double averageRadius = useCloseGoalAveraging.get() ? closeGoalAverageRadius.get() * 16.0 : 0;
-        return trails().closeGoal(headingYaw(), sourceOf(mode), 0, followRange(), this::skipped, averageRadius);
+        return trails().closeGoal(headingYaw(), sourcesOf(mode), 0, followRange(), this::skipped, averageRadius);
     }
 
     /** TrailUnstuck: the trail goal a stuck walk heads for -- the one best in line within follow range -- or null outside the trail modes. */
@@ -2237,13 +2355,13 @@ public class TrailFollower extends Module {
         if (mode == FollowMode.Area) {
             return trails().nearestTo(TrailGoals.Source.Recent, areaX.get(), areaZ.get(), maxBacktrackRange.get(), this::skipped);
         }
-        return trails().nearestGoal(sourceOf(mode), maxBacktrackRange.get(), this::skipped);
+        return trails().nearestGoal(sourcesOf(mode), maxBacktrackRange.get(), this::skipped);
     }
 
     /** A goal passed behind the account, worth turning for. */
     private ChunkPos passedGoal(FollowMode mode) {
         if (!useInvestigate.get() || mode == FollowMode.Area) return null;
-        return trails().investigationGoal(mc.player.getChunkPos(), headingYaw(), sourceOf(mode), minInvestigateRange.get(),
+        return trails().investigationGoal(mc.player.getChunkPos(), headingYaw(), sourcesOf(mode), minInvestigateRange.get(),
             investigateActivationRange.get(), investigateMinAngle.get(), false, false, this::skipped);
     }
 
@@ -2462,7 +2580,7 @@ public class TrailFollower extends Module {
             investigateFromZ = mc.player.getZ();
         }
 
-        return trails().closeGoal(investigateYaw, sourceOf(mode), 0, followRange(), this::skipped);
+        return trails().closeGoal(investigateYaw, sourcesOf(mode), 0, followRange(), this::skipped);
     }
 
     private void investigating(FollowMode mode) {
@@ -2534,7 +2652,7 @@ public class TrailFollower extends Module {
      */
     private void goBack(String why) {
         int asideBefore = setAside.size();
-        for (ChunkPos chunk : trails().goals(sourceOf(currentMode())).keySet()) {
+        for (ChunkPos chunk : trails().goals(sourcesOf(currentMode())).keySet()) {
             double dx = chunk.getCenterX() - returnGoal.getCenterX();
             double dz = chunk.getCenterZ() - returnGoal.getCenterZ();
             if (Math.hypot(dx, dz) > maxInvestigateRange.get()) continue;
@@ -2705,6 +2823,12 @@ public class TrailFollower extends Module {
         double perStep = 1 / Math.max(Math.abs(stepX), Math.abs(stepZ));
         double along = at + perStep * chunksAhead;
         return new ChunkPos((int) Math.round(fromX + stepX * along), (int) Math.round(fromZ + stepZ * along));
+    }
+
+    /** How far the account is from the line, in blocks: from the chunk of it the account is level with. */
+    double lineDistance() {
+        ChunkPos on = nextLineChunkAhead(0);
+        return on == null ? Double.MAX_VALUE : Math.hypot(on.getCenterX() - mc.player.getX(), on.getCenterZ() - mc.player.getZ());
     }
 
     private boolean reached(ChunkPos target, int chunks) {
@@ -3006,7 +3130,9 @@ public class TrailFollower extends Module {
     public String getInfoString() {
         if (mc.world == null) return "";
         FollowMode mode = currentMode();
-        if (isSkip(mode)) return mode + " " + (status == Status.Lost ? "Lost" : skip.route.remaining());
-        return followsTrail(mode) ? mode + " " + status : mode.toString();
+        Priorities.Level level = increasePriority.get() ? priorities.active() : null;
+        String prefix = level != null ? "P" + level.number() + " " : "";
+        if (isSkip(mode)) return prefix + mode + " " + (status == Status.Lost ? "Lost" : skip.route.remaining());
+        return prefix + (followsTrail(mode) ? mode + " " + status : mode.toString());
     }
 }
