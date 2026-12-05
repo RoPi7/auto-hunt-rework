@@ -632,7 +632,6 @@ public class ChunkAnalysis extends Module {
         ArrayList<ChunkPos> processed = new ArrayList<>();
         int next = 0;
         boolean deep = deepAnalysis();
-        boolean edges = edgeScan();
 
         while (next < pending.size()) {
             if (budgeted && !processed.isEmpty() && System.nanoTime() > deadline) break;
@@ -647,7 +646,7 @@ public class ChunkAnalysis extends Module {
 
             analyzeChunk(pos);
             if (deep) deepAnalyze(pos);
-            if (edges) searchEdges(pos);
+            searchEdges(pos);
             processed.add(pos);
         }
 
@@ -671,7 +670,7 @@ public class ChunkAnalysis extends Module {
         //where the account has been, a phase trail is done with. Every tick: a region read from disk in
         //the meantime brings its goals back
         if (ChunkLoading.playerPlaced()) {
-            chunkData().sweepPhaseGoals(mc.player.getChunkPos(), PHASE_GOAL_REMOVAL_DISTANCE, edges && predictsPhaseTrails());
+            chunkData().sweepPhaseGoals(mc.player.getChunkPos(), PHASE_GOAL_REMOVAL_DISTANCE, predictsPhaseTrails());
         }
 
         //the area scans read what the analysis above has just written, in an order of their own
@@ -687,13 +686,6 @@ public class ChunkAnalysis extends Module {
     /** Whether any module that reads the deep pass is on. */
     private boolean deepAnalysis() {
         return active(PortalSkipDetector.class) || active(AreaAnalysis.class) || active(TrailFinder.class) || active(StashAlert.class);
-    }
-
-    /** Whether the edge scan for phase trails runs: for trail-finder, and for a trail-follower following them. */
-    private boolean edgeScan() {
-        if (active(TrailFinder.class)) return true;
-        TrailFollower follower = TrailFollower.get();
-        return follower != null && follower.isActive() && follower.currentMode() == TrailFollower.FollowMode.Phase;
     }
 
     private static boolean active(Class<? extends Module> type) {

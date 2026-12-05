@@ -380,7 +380,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderEdges = sgAnalysis.add(new BoolSetting.Builder()
         .name("render-edges")
-        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up (while trail-finder is on or trail-follower follows phase trails): for phase trails and similar.")
+        .description("Visualize the edges between chunks, as chunk-analysis's edge scan adds them up: for phase trails and similar.")
         .defaultValue(true)
         .build()
     );
