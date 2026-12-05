@@ -208,8 +208,8 @@ public class AddonElytraFly extends Module {
 
     public final Setting<Integer> stuckTimeframe = sgStuck.add(new IntSetting.Builder()
         .name("stuck-timeframe")
-        .description("Timeframe, in ticks, in which to check if stuck on the highway.")
-        .defaultValue(183)
+        .description("Timeframe, in ticks, in which to check if stuck on the highway: the progress is looked at once every this many ticks, and after a recovery the first look waits twice as long, for the takeoff.")
+        .defaultValue(60)
         .min(1)
         .sliderMax(400)
         .build()

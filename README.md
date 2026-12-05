@@ -114,7 +114,9 @@ vanilla player cannot. The `addon-elytra-fly` settings that shape what the serve
   direction, takes one step down the road, jumps, and opens the elytra once it is in the air. Off,
   it stays stopped.
 
-The stuck detector ends the same way: when the road is not getting any nearer, the account walks
+The stuck detector ends the same way: when less than `stuck-dist` (18 blocks) is covered in
+`stuck-timeframe` (60 ticks, three seconds; looked at once per timeframe, and after a recovery the
+first look waits a second timeframe for the takeoff), the account walks
 (with baritone) to the exact block at the centre of the road `walk-distance` blocks ahead -- baritone
 is given the column, so it stops neither a block short nor beside the centre, and the floor's height
 is its to find -- turns to the travel direction, jumps, and opens the elytra in the air.
