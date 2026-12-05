@@ -376,7 +376,10 @@ released (`BlockBreakingKeepAliveMixin`). The old water escape is not ported.
   (not with lava about it); when it is bedrock, the floor under the feet is dug out instead -- given
   solid ground below to land on, no lava beside, and the feet not over an edge -- so the account
   drops a block and the box goes into what was its head space. Only after that does it walk up to
-  eight blocks to a place it can stand under one; failing that the box goes on the floor beside it.
+  eight blocks to a place it can stand under one; failing that the box goes on the floor beside it,
+  and with nowhere on the floor either it is air-placed into the block right over the head, with
+  nothing to place it against, its lid opening downwards into the head space (to a free side, else
+  upwards, when that is blocked). Three refused air-places end the regear.
 - Projectiles (`block-projectiles`, `projectile-range`, `projectile-miss`): a shot on its way to the
   account is blocked with a block from the hotbar put in its path, and the regear holds its step
   while the shot is in the air. The block is placed the air-place way -- swapped into the offhand by

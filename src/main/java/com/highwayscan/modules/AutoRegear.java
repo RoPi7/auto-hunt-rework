@@ -333,6 +333,8 @@ public class AutoRegear extends Module {
         digFromY = Integer.MIN_VALUE;
         clearingSince = -1;
         wayCleared = false;
+        airPlaceFace = null;
+        airPlaceTries = 0;
         shield.reset();
 
         openRequestedAt = -1;
@@ -1264,6 +1266,14 @@ public class AutoRegear extends Module {
     private int clearingSince = -1;
     private boolean wayCleared = false;           //tried already, done or not: not again this regear
 
+    //the last way out when nowhere else takes the box: air-placed into the block right over the head,
+    //with nothing to place it against. The face the hit goes on while it is (the box opens that
+    //way), null for an ordinary placement; and the tries, so a box the server keeps refusing ends
+    //the regear rather than going round step 4 and 5 for ever
+    private static final int AIR_PLACE_TRIES = 3;
+    private Direction airPlaceFace = null;
+    private int airPlaceTries = 0;
+
     private boolean isLava(BlockPos pos) {
         return mc.world.getBlockState(pos).isOf(Blocks.LAVA);
     }
@@ -1473,7 +1483,7 @@ public class AutoRegear extends Module {
                     if (shulkerSpot != null) chat.debug("Regear: nothing to place the box against above -- putting it on the floor beside me at " + shulkerSpot.toShortString());
                 }
 
-                if (shulkerSpot == null) {
+                if (shulkerSpot == null && !airPlaceOverHead()) {
                     chat.important("Regear: nowhere to put the shulker box -- giving up this regear");
                     giveUp();
                     return false;
@@ -1483,7 +1493,12 @@ public class AutoRegear extends Module {
 
         stopWalking();
 
-        if (!placeItemAt(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()))) {
+        boolean placed = airPlaceFace != null
+            ? airPlaceBox(shulkerSpot, airPlaceFace)
+            : placeItemAt(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()));
+        airPlaceFace = null;
+
+        if (!placed) {
             //the spot went bad between being picked and being placed at: looked for again
             shulkerSpot = null;
             return false;
@@ -1493,6 +1508,54 @@ public class AutoRegear extends Module {
         shulkerSpot = null;
         currentStep = 5;
         waitTicks = 4;
+        return true;
+    }
+
+    /**
+     * The last way out: the box air-placed into the block right over the head, nothing to place it
+     * against needed. Its lid opens downwards into the head space when that is free, which it is
+     * for anybody standing up in it; else to a free side, else upwards. False when the block over
+     * the head is taken, out of reach, has no free side for the lid, or the tries are used up.
+     */
+    private boolean airPlaceOverHead() {
+        BlockPos pos = mc.player.getBlockPos().up(2);
+        if (!BlockUtils.canPlace(pos, true) || !inReach(pos)) return false;
+
+        Direction face = null;
+        for (Direction side : new Direction[] {Direction.DOWN, Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP}) {
+            if (!solid(pos.offset(side))) {
+                face = side;
+                break;
+            }
+        }
+        if (face == null) return false;
+
+        if (++airPlaceTries > AIR_PLACE_TRIES) {
+            chat.important("Regear: the shulker box would not go into the air over my head in " + AIR_PLACE_TRIES + " tries");
+            return false;
+        }
+
+        chat.debug("Regear: nowhere else for the box -- air-placing it over my head at " + pos.toShortString()
+            + ", opening " + face.asString() + " (try " + airPlaceTries + ")");
+        shulkerSpot = pos;
+        airPlaceFace = face;
+        return true;
+    }
+
+    /** The box from the inventory into a hotbar slot if it is not in one, and air-placed at pos with the hit on face. */
+    private boolean airPlaceBox(BlockPos pos, Direction face) {
+        if (!BlockUtils.canPlace(pos, true)) return false;
+
+        FindItemResult found = InvUtils.find(stack -> allowedShulkerItem(stack.getItem()));
+        if (!found.found()) return false;
+
+        int slot = found.slot();
+        if (!found.isHotbar()) {
+            slot = spareHotbarSlot();
+            InvUtils.move().from(found.slot()).toHotbar(slot);
+        }
+
+        ProjectileShield.airPlace(mc, pos, new FindItemResult(slot, 1), face);
         return true;
     }
 

@@ -88,8 +88,15 @@ public final class ProjectileShield {
      * sent.
      */
     public static void airPlace(MinecraftClient mc, BlockPos where, FindItemResult block) {
+        airPlace(mc, where, block, Direction.getFacing(mc.player.getEyePos().subtract(Vec3d.ofCenter(where))));
+    }
+
+    /**
+     * The same, with the face the hit is on given: a block that faces the side it was placed
+     * against -- a shulker box, whose lid opens that way -- is turned by it.
+     */
+    public static void airPlace(MinecraftClient mc, BlockPos where, FindItemResult block, Direction face) {
         Vec3d center = Vec3d.ofCenter(where);
-        Direction face = Direction.getFacing(mc.player.getEyePos().subtract(center));
         BlockHitResult hit = new BlockHitResult(center, face, where, false);
 
         InvUtils.swap(block.slot(), true);
