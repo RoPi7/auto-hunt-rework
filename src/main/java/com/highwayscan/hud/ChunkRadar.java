@@ -1331,7 +1331,7 @@ public class ChunkRadar extends HudElement {
 
         ChunkPos returnGoal = follower.returnGoal;
         double maxInvestigate = follower.maxInvestigateRange.get();
-        if (follower.status == TrailFollower.Status.Investigating && returnGoal != null && maxInvestigate > 0) {
+        if (follower.investigating() && maxInvestigate > 0) {
             draw.arc(returnGoal.getCenterX(), returnGoal.getCenterZ(), maxInvestigate, 0, 360, MAX_INVESTIGATE_COLOR, false);
         }
     }

@@ -219,10 +219,15 @@ decides; in between it flies.
   follow range, every spot reachable in steps of `checkout-cluster-gap` (6) chunks -- the ones behind
   the account first, nearest-first after that, out towards the next area, crossings taken out -- and
   flown to the end, then back to where the trail was left. A trail passed behind is investigated
-  first. A spot set off for four times, got no nearer to for `backtrack-timeout-seconds`, or got stuck
+  first. During an investigation, spots inside `max-investigate-range` are checked out too: the
+  investigation is held, not ended -- its way back, return area and radius stay, and no trail passed
+  behind starts another -- and once the area is done it goes on at the goal it had, its timeouts
+  counted afresh; an investigation held this way survives a disconnect. A spot set off for four times, got no nearer to for `backtrack-timeout-seconds`, or got stuck
   on the way to is marked suspicious (portal-skip-detector's somewhat level, nothing answered for it)
-  and passed over. A new 1.12 area area-analysis finds is flown to and explored from, but never over
-  an investigation. The chunk radar draws the spots (`renderCheckoutGoals`) and the plan
+  and passed over. A new 1.12 area area-analysis finds is flown to and explored from; during an
+  investigation only one inside `max-investigate-range`, one further off waiting for the
+  investigation to end. While an investigation is held the radar keeps its `max-investigate-range`
+  circle. The chunk radar draws the spots (`renderCheckoutGoals`) and the plan
   (`render-checkout-route`).
 - **Skip** (`overworld-follow-mode` Skip or SkipNew; in the nether and the end both are Recent): the
   overworld flown over what the nether data holds. A nether chunk stands for eight by eight overworld

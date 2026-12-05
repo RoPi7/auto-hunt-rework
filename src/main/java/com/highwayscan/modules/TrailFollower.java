@@ -1468,6 +1468,9 @@ public class TrailFollower extends Module {
         trailSpot = null;
         trailSpotYaw = 0;
         investigateInitialGoalReached = false;
+        investigationHeld = false;
+        heldInvestigateGoal = null;
+        heldGoalReached = false;
         setAside.clear();
         lastGoals.clear();
         lineGoals.clear();
@@ -1537,6 +1540,11 @@ public class TrailFollower extends Module {
         o.addProperty("trailSpotYaw", trailSpotYaw);
         o.addProperty("goalReached", investigateInitialGoalReached);
         o.addProperty("investigateYaw", investigateYaw);
+        if (status == Status.ExploreArea && investigating()) {
+            o.addProperty("investigationHeld", true);
+            StateJson.put(o, "heldInvestigateGoal", heldInvestigateGoal);
+            o.addProperty("heldGoalReached", heldGoalReached);
+        }
         if (pickedRandomDirection) o.addProperty("lostYaw", lostYaw);
 
         StateJson.put(o, "setAside", setAside, MAX_KEPT_CHUNKS);
@@ -1594,17 +1602,26 @@ public class TrailFollower extends Module {
         //a soft stuck is the walk it was in the middle of, which is gone
         status = whole && saved != Status.Stuck ? saved : Status.Following;
 
-        if (status == Status.Investigating) {
-            investigateInitialGoalReached = StateJson.bool(o, "goalReached");
+        //an area explored in the middle of an investigation, the investigation held for it
+        investigationHeld = status == Status.ExploreArea && returnGoal != null && StateJson.bool(o, "investigationHeld");
+        if (investigationHeld) {
+            heldInvestigateGoal = StateJson.chunkPos(o, "heldInvestigateGoal");
+            heldGoalReached = StateJson.bool(o, "heldGoalReached");
+        }
+
+        if (status == Status.Investigating || investigationHeld) {
+            if (status == Status.Investigating) investigateInitialGoalReached = StateJson.bool(o, "goalReached");
+            ChunkPos toward = investigationHeld && heldInvestigateGoal != null ? heldInvestigateGoal : goal;
             investigateFromX = mc.player.getX();
             investigateFromZ = mc.player.getZ();
-            investigateYaw = StateJson.number(o, "investigateYaw", TrailGoals.yawTowards(goal.getCenterX() - investigateFromX, goal.getCenterZ() - investigateFromZ));
+            investigateYaw = StateJson.number(o, "investigateYaw", TrailGoals.yawTowards(toward.getCenterX() - investigateFromX, toward.getCenterZ() - investigateFromZ));
         }
         if (returnGoal != null) buildReturnArea(returnGoal);
 
         if (!regearing) regearFinished();
         return "trail-follower is " + status + (goal == null ? "" : " to " + goal)
-            + (status == Status.Investigating ? ", back to " + returnGoal + " afterwards" : "");
+            + (investigationHeld ? ", the investigation held meanwhile" : "")
+            + (investigating() ? ", back to " + returnGoal + " afterwards" : "");
     }
 
     /** clear-state: the follower starts afresh where it is. Says what was dropped, or null. */
@@ -2310,11 +2327,11 @@ public class TrailFollower extends Module {
     private float lostYaw = 0;
 
     private void decideTrail(FollowMode mode) {
-        //a new 1.12 area is flown to and explored first -- not over an investigation, which has a way
-        //back of its own to keep; the news waits for it to end
-        if (status != Status.ExploreArea && status != Status.Investigating && exploreApplies(mode)) {
+        //a new 1.12 area is flown to and explored first. Over an investigation only one inside its
+        //radius, the investigation held meanwhile; one further off waits for the investigation to end
+        if (status != Status.ExploreArea && exploreApplies(mode)) {
             AreaAnalysis area = AreaAnalysis.get();
-            ChunkPos found = area == null ? null : area.takeLatestAreaGoal1d12();
+            ChunkPos found = area == null ? null : area.takeLatestAreaGoal1d12(chunk -> !outsideInvestigateRadius(chunk));
             if (found != null) {
                 chat.important("[TrailFollower] new 1.12 area at " + found + " -- exploring it");
                 route.clear();
@@ -2433,6 +2450,17 @@ public class TrailFollower extends Module {
 
     private void setExploreGoal(ChunkPos target) {
         if (!target.equals(goal)) resetBacktrackWatch();
+
+        //an investigation is held for the area, not ended: picked up again at its goal afterwards
+        if (status == Status.Investigating) {
+            investigationHeld = true;
+            heldInvestigateGoal = goal;
+            heldGoalReached = investigateInitialGoalReached;
+            chat.important("[TrailFollower] investigation held while an area is checked out -- back to it afterwards");
+        } else if (status != Status.ExploreArea) {
+            investigationHeld = false;
+        }
+
         goal = target;
         status = Status.ExploreArea;
     }
@@ -2468,7 +2496,8 @@ public class TrailFollower extends Module {
     /**
      * Checking an area out. A spot reached is taken off; a trail passed behind is investigated first
      * (it comes back to the trail, not to this spot); then the next spot of the plan. With none left,
-     * back to where the trail was left, or following on from here. A spot the flight gets no nearer to
+     * back to the investigation held for the area, else back to where the trail was left, or following
+     * on from here. While an investigation is held, no trail passed behind starts another. A spot the flight gets no nearer to
      * for backtrack-timeout-seconds -- or gets stuck on the way to -- is marked suspicious and given up.
      */
     private void exploring(FollowMode mode) {
@@ -2488,7 +2517,7 @@ public class TrailFollower extends Module {
             }
         }
 
-        ChunkPos passed = passedGoal(mode);
+        ChunkPos passed = investigating() ? null : passedGoal(mode);
         if (passed != null) {
             startInvestigation(passed);
             return;
@@ -2502,6 +2531,11 @@ public class TrailFollower extends Module {
         //the area is done with
         route.clear();
         goal = null;
+
+        if (investigating()) {
+            resumeInvestigation();
+            return;
+        }
 
         if (trailSpot != null && !reached(trailSpot, reachedChunks())) {
             chat.important("[TrailFollower] area explored -- back to the trail at " + trailSpot);
@@ -2743,6 +2777,13 @@ public class TrailFollower extends Module {
 
     private boolean investigateInitialGoalReached = false;
 
+    //an area being checked out in the middle of an investigation: the investigation is held, not
+    //ended -- its way back, return area and radius stay -- with the goal it had and whether that was
+    //reached, to be picked up again once the area is done
+    private boolean investigationHeld = false;
+    private ChunkPos heldInvestigateGoal = null;
+    private boolean heldGoalReached = false;
+
     //the way the trail being investigated has been going: from where the last goal was picked to where
     //the account is, starting as the way from the turning point to the trail
     private double investigateYaw = 0;
@@ -2765,6 +2806,21 @@ public class TrailFollower extends Module {
         HighwayScanAddon.LOG.info("TrailFollower: investigating {} from {}", passed, returnGoal);
     }
 
+    /** The area checked out in the middle of an investigation is done: back to the investigation, at the goal it had. */
+    private void resumeInvestigation() {
+        investigationHeld = false;
+        status = Status.Investigating;
+        goal = heldInvestigateGoal;
+        investigateInitialGoalReached = heldGoalReached || goal == null;
+        heldInvestigateGoal = null;
+        //the trail's way is measured on from here, and the time spent on the area does not count against it
+        investigateFromX = mc.player.getX();
+        investigateFromZ = mc.player.getZ();
+        resetInvestigationWatch();
+
+        chat.important("[TrailFollower] area explored -- back to the investigation" + (goal == null ? "" : " at " + goal) + ", then to " + returnGoal);
+    }
+
     /** The disc of chunks ahead of the turning point along the travel direction: ground the trail already covers. */
     private void buildReturnArea(ChunkPos center) {
         returnArea.clear();
@@ -2781,8 +2837,9 @@ public class TrailFollower extends Module {
         }
     }
 
-    private boolean investigating() {
-        return status == Status.Investigating && returnGoal != null;
+    /** Whether an investigation is under way: being flown, or held while an area is checked out. */
+    public boolean investigating() {
+        return returnGoal != null && (status == Status.Investigating || status == Status.ExploreArea && investigationHeld);
     }
 
     private boolean outsideInvestigateRadius(ChunkPos chunk) {
@@ -2838,6 +2895,12 @@ public class TrailFollower extends Module {
             }
 
             goBack("max-investigate-range reached");
+            return;
+        }
+
+        //an area worth checking out inside the radius comes first, the investigation held meanwhile
+        if (exploreApplies(mode) && exploreNext()) {
+            chat.debug("[TrailFollower] checking out " + goal + " in the middle of the investigation");
             return;
         }
 

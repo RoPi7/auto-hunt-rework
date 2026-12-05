@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Everything that judges a whole area rather than a single chunk: trail centres, packet, flow and
@@ -355,9 +356,10 @@ public class AreaAnalysis extends Module {
     //the 1.12 area found last, not yet taken by trail-follower's explore-areas
     private volatile ChunkPos latestAreaGoal1d12 = null;
 
-    /** The 1.12 area found last, once: taking it is what makes it old news. */
-    public ChunkPos takeLatestAreaGoal1d12() {
+    /** The 1.12 area found last, once, if wanted: taking it is what makes it old news; one not wanted waits. */
+    public ChunkPos takeLatestAreaGoal1d12(Predicate<ChunkPos> wanted) {
         ChunkPos found = latestAreaGoal1d12;
+        if (found == null || !wanted.test(found)) return null;
         latestAreaGoal1d12 = null;
         return found;
     }
