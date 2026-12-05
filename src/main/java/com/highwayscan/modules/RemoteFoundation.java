@@ -1199,7 +1199,7 @@ public class RemoteFoundation extends Module {
         put(s, "travelDirYawOw", follower.travelDirOverworld.get().yaw());
         put(s, "travelDirYawNe", follower.travelDirNether.get().yaw());
         put(s, "strictTravelDir", follower.strictTravelDir.get());
-        put(s, "increasePriority", false);
+        put(s, "increasePriority", follower.increasePriority.get());
         put(s, "useInvestigate", follower.useInvestigate.get());
         put(s, "exploreAreas", follower.exploreAreas.get());
         put(s, "followStatus", follower.status.name());
@@ -1214,7 +1214,8 @@ public class RemoteFoundation extends Module {
         put(s, "currentMode", online ? follower.currentMode().name() : follower.netherFollowMode.get().name());
         put(s, "travelDirYaw", travelYaw);
         put(s, "closeRange", inNether || !online ? follower.maxFollowRange.get() : follower.maxFollowRangeOw.get());
-        put(s, "promoteRange", 0);
+        //how near a higher priority level's goal has to come to take over, for the account's dimension
+        put(s, "promoteRange", follower.priorities.promoteRange());
         put(s, "backtrackRange", follower.maxBacktrackRange.get());
         //said, not left out: the web map takes a missing one for 90
         put(s, "keepAheadAngle", 180);
