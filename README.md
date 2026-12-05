@@ -176,8 +176,9 @@ decides; in between it flies.
   down to the floor. While the follower is on, Baritone
   does not look for a landing spot within 48 blocks of a goal as it otherwise does ("Path complete,
   searching for safe landing spot..."): it circles there until the next goal comes
-  (`ElytraLandingMixin`). Its emergency landing, short of rockets or elytra durability, stays, and
-  `portal-skip-detector`'s flights land as before, the follower being off for them.
+  (`ElytraLandingMixin`). Nor does it make its emergency landing, short of rockets or elytra
+  durability -- the follower's regear sees to both (in a Baritone build with renamed classes that one
+  stays). `portal-skip-detector`'s flights land as before, the follower being off for them.
 - **Stuck**: the old stash hunt's stuck handling, whole (the helper `TrailUnstuck`). Every
   `stuck-interval` ticks the follower checks it has covered `stuck-distance`: three checks short is a
   soft stuck (status Stuck; the next decision follows afresh), nine short -- or less than

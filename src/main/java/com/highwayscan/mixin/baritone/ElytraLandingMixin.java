@@ -3,8 +3,11 @@ package com.highwayscan.mixin.baritone;
 import com.highwayscan.modules.TrailFollower;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * No landing at the goal while trail-follower is on. Baritone's elytra process looks for a spot to
@@ -14,8 +17,15 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
  *
  * The 48 blocks are the one thing about it that is the same in every build, as a constant in onTick
  * (48 * 48, against a squared distance), so that is what is changed: no distance is below -1. Without
- * a landing Baritone goes on circling the end of its path until it gets another goal. Its emergency
- * landing, out of rockets or elytra durability, does not ask for the distance and stays.
+ * a landing Baritone goes on circling the end of its path until it gets another goal.
+ *
+ * Nor the emergency landing, low on rockets or elytra durability ("Emergency landing - almost out of
+ * elytra durability or fireworks"): keeping the account supplied is the follower's, which regears
+ * for both, and a landing in the middle of the nether only costs a takeoff. That is
+ * shouldLandForSafety, which also holds off Baritone's own jump-off takeoff the follower does not
+ * use. Only by its name, which only the builds that keep their names have (Meteor's among them): in
+ * a renamed one the injection finds nothing and is left out (defaultRequire 0), and the emergency
+ * landing stays.
  *
  * The process is baritone.process.ElytraProcess in the fork, the unoptimized jar and Meteor's build.
  * The official api jar has its classes renamed in order, and where this one ends up depends on the
@@ -35,7 +45,16 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 public abstract class ElytraLandingMixin {
     @ModifyConstant(method = "onTick", constant = @Constant(doubleValue = 48 * 48), remap = false)
     private double highwayScan$noLandingAtTheGoal(double withinSquared) {
+        return following() ? -1 : withinSquared;
+    }
+
+    @Inject(method = "shouldLandForSafety", at = @At("HEAD"), cancellable = true, remap = false)
+    private void highwayScan$noEmergencyLanding(CallbackInfoReturnable<Boolean> cir) {
+        if (following()) cir.setReturnValue(false);
+    }
+
+    private static boolean following() {
         TrailFollower follower = TrailFollower.get();
-        return follower != null && follower.isActive() ? -1 : withinSquared;
+        return follower != null && follower.isActive();
     }
 }
