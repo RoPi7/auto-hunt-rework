@@ -437,21 +437,44 @@ public class AreaAnalysis extends Module {
         }
     }
 
-    private void searchSpawnAreas(ChunkPos chunkPos) {
+    /**
+     * The spawn sphere around a chunk: whether every chunk within spawn-sphere-diameter has a
+     * spawnless gap long enough for its distance from the middle. Old chunks or new, this does not
+     * ask; a spawnless area is this on a trail centre. With waitForGaps, a chunk with terrain but no
+     * gap measured yet leaves the answer incomplete instead of failing it.
+     */
+    private ScanOutcome spawnSphere(ChunkPos chunkPos, boolean waitForGaps) {
         ChunkDataManager chunkData = chunkData();
         double diameter = spawnSphereDiameter.get();
         int chunkRadius = (int) Math.ceil(diameter / 16);
 
         //x/z are chunk offsets while the sphere is measured in blocks, hence the scale of 16
-        ScanOutcome outcome = scanArea(chunkPos, chunkRadius, AreaShape.CIRCLE, diameter, 16, 0, (pos, x, z, dist) -> {
+        return scanArea(chunkPos, chunkRadius, AreaShape.CIRCLE, diameter, 16, 0, (pos, x, z, dist) -> {
             if (chunkData.getTerrainAge(pos) == -1) return Verdict.ABORT_INCOMPLETE;
+
+            int gap = chunkData.getLeastSpawnlessStretch(pos);
+            if (waitForGaps && gap == -1) return Verdict.ABORT_INCOMPLETE;
 
             //the half chord at this distance; clamped, since at the rim rounding can push it below zero
             double hc = Math.sqrt(Math.max(0, 4 - Math.pow(2 * dist / diameter, 2))) * diameter;
-            if (hc > chunkData.getLeastSpawnlessStretch(pos)) return Verdict.REJECT;
+            if (hc > gap) return Verdict.REJECT;
 
             return Verdict.CONTINUE;
         });
+    }
+
+    /**
+     * Whether the ground around this chunk could hide a portal without spawning much -- the spawn
+     * sphere, on newchunks as well as old ones. Null while readings around it are still missing.
+     */
+    public Boolean spawnSphereClear(ChunkPos chunkPos) {
+        ScanOutcome outcome = spawnSphere(chunkPos, true);
+        return outcome.complete() ? outcome.accepted() : null;
+    }
+
+    private void searchSpawnAreas(ChunkPos chunkPos) {
+        ChunkDataManager chunkData = chunkData();
+        ScanOutcome outcome = spawnSphere(chunkPos, false);
 
         if (!outcome.complete()) return;
 

@@ -42,8 +42,10 @@ import java.util.List;
 /**
  * Parks the account somewhere nothing is likely to come looking.
  *
- * A spot qualifies when the chunk underfoot is a spawnless area -- ground that cannot spawn
- * anything, so nobody passing by gets a mob-count reading off it -- with nothing still flowing in
+ * A spot qualifies when the ground around the chunk underfoot is spawnless -- area-analysis's spawn
+ * sphere, which cannot spawn anything, so nobody passing by gets a mob-count reading off it. Asked
+ * of the chunk directly rather than read off area-analysis's spawnless areas, since those are only
+ * recorded on old-chunk trail centres and a hiding spot on newchunks is as good -- with nothing still flowing in
  * the chunks around it, and nothing still flowing on the account's own trail in the wider square. A
  * still-flowing chunk is the clearest mark a flight leaves behind: one near the spot is a trail
  * leading to it, and one on ground this account flew over is a trail it left itself.
@@ -260,11 +262,11 @@ public class HidingSpotFinder extends Module {
 
     /** Whether the spot the account is at this moment is one to hide in, cheapest question first. */
     private boolean qualifies() {
-        ChunkDataManager chunkData = chunkData();
         ChunkPos at = mc.player.getChunkPos();
 
-        if (chunkData.getSpawnlessArea(at) != 1) return false;
         if (!insideChunk()) return false;
+        AreaAnalysis area = AreaAnalysis.get();
+        if (area == null || !Boolean.TRUE.equals(area.spawnSphereClear(at))) return false;
         if (anyUnfinished(at, unfinishedRadius.get(), shape.get() == Shape.Diamond, false)) return false;
         return !anyUnfinished(at, trailUnfinishedRadius.get(), false, true);
     }
