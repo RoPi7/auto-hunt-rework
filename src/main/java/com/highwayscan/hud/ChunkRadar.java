@@ -1019,7 +1019,7 @@ public class ChunkRadar extends HudElement {
         //scale 1, origin 0, half 0, centred on the region's corner: quadAt() puts each chunk at its
         //own local coordinates
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
-        Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0, false, false);
+        Pass pass = new Pass(quads, 0, 0, 1, startX, startZ, Double.MAX_VALUE, 0, false, false, true);
         emitRegionLayers(pass, region);
 
         int[] out = new int[size * size];
@@ -1067,7 +1067,7 @@ public class ChunkRadar extends HudElement {
             loadVisibleNether(chunkData, playerX, playerZ, range);
 
             Map<ScreenKey, PendingQuad> netherQuads = new LinkedHashMap<>();
-            Pass netherPass = new Pass(netherQuads, x, y, scale, playerX, playerZ, range, half, true, false);
+            Pass netherPass = new Pass(netherQuads, x, y, scale, playerX, playerZ, range, half, true, false, false);
             for (ChunkDataRegion region : visibleRegions(chunkData, Dimension.Nether, playerX / 8, playerZ / 8, range / 8)) {
                 emitRegionLayers(netherPass, region);
             }
@@ -1077,7 +1077,7 @@ public class ChunkRadar extends HudElement {
         //one quad per screen position, the layers composited into it in order, so a chunk with
         //several layers is one blended quad rather than several overlapping ones
         Map<ScreenKey, PendingQuad> quads = new LinkedHashMap<>();
-        Pass pass = new Pass(quads, x, y, scale, playerX, playerZ, range, half, false, overNether);
+        Pass pass = new Pass(quads, x, y, scale, playerX, playerZ, range, half, false, overNether, false);
 
         for (ChunkDataRegion region : visibleRegions(chunkData, dim, playerX, playerZ, range)) {
             emitRegionLayers(pass, region);
@@ -1469,10 +1469,13 @@ public class ChunkRadar extends HudElement {
         final double originX, originY, scale, playerX, playerZ, range;
         final int half;
         final boolean underlay, overUnderlay;
+        //the web map's picture: this account's own trail and the predicted phase goals are its own
+        //business, not the map's, and are left out of it
+        final boolean webMap;
         final int posScale;
 
         Pass(Map<ScreenKey, PendingQuad> acc, double originX, double originY, double scale, double playerX, double playerZ, double range, int half,
-             boolean underlay, boolean overUnderlay) {
+             boolean underlay, boolean overUnderlay, boolean webMap) {
             this.acc = acc;
             this.originX = originX;
             this.originY = originY;
@@ -1483,6 +1486,7 @@ public class ChunkRadar extends HudElement {
             this.half = half;
             this.underlay = underlay;
             this.overUnderlay = overUnderlay;
+            this.webMap = webMap;
             this.posScale = underlay ? 8 : 1;
         }
 
@@ -1587,7 +1591,7 @@ public class ChunkRadar extends HudElement {
             }
         }
 
-        if (renderOwnTrail.get()) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
+        if (renderOwnTrail.get() && !p.webMap) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
         if (renderTrailCenters1d12.get()) emitFlat(p, region, region.trailCenters1d12, v -> v == 1, true, trailCenterColor1d12.get());
         if (renderTrailCenters.get() && nether) emitFlat(p, region, region.trailCenters, v -> v == 1, true, trailCenterColor.get());
         if (renderThinTrailCenters.get() && nether) emitFlat(p, region, region.thinTrailCentersR2, v -> v == 1, true, thinTrailCenterColor.get());
@@ -1719,7 +1723,7 @@ public class ChunkRadar extends HudElement {
 
     /** Phase trails: the chunks they were found in, at half the opacity once flown over, and the predicted ones still to fly to. */
     private void emitPhaseTrails(Pass p, ChunkDataRegion region) {
-        if (renderPhasePredictions.get()) {
+        if (renderPhasePredictions.get() && !p.webMap) {
             Color col = phasePredictionColor.get();
             for (Map.Entry<ChunkPosSerializable, Integer> entry : region.goalsPhase.entrySet()) {
                 if (entry.getValue() > 0 && region.phaseFound.getOrDefault(entry.getKey(), 0) != ChunkDataManager.PHASE_FOUND) p.quad(entry.getKey(), col);

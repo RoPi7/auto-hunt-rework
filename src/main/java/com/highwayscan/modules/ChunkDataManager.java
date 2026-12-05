@@ -674,7 +674,7 @@ public class ChunkDataManager extends Module {
     //--- phase trails ---
 
     /** What phaseFound holds where the edge scan found a phase trail. */
-    public static final int PHASE_FOUND = 2;
+    public static final int PHASE_FOUND = ChunkDataRegion.PHASE_FOUND;
 
     /** A chunk the edge scan found a phase trail in: a goal, unless it has been flown over. True where it had not been found before. */
     public boolean putPhaseFound(ChunkPos chunkPos) {

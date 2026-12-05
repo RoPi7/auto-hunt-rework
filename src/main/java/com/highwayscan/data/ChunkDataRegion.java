@@ -58,6 +58,8 @@ public class ChunkDataRegion {
     //the chunks a phase trail was really found in -- an edge between it and a neighbour that does not
     //line up: 2 (a 1 is left from a counting scan the addon had for a day, and stands for nothing)
     public ConcurrentHashMap<ChunkPosSerializable, Integer> phaseFound;
+    /** What phaseFound holds where the edge scan found a phase trail. */
+    public static final int PHASE_FOUND = 2;
     //how many cave-air disturbances an old nether chunk has, where they mark it -- see CaveDisturbances
     public ConcurrentHashMap<ChunkPosSerializable, Integer> caveDisturbances;
     //the suspicious readings, one map each (they shared one, suspiciousDungeons, before) -- see
@@ -105,7 +107,11 @@ public class ChunkDataRegion {
     public ConcurrentHashMap<ChunkPosSerializable, Integer> portaled;
     public ConcurrentHashMap<ChunkPosSerializable, Integer> indicatorWeights;
 
-    /** The maps the upload to the web map carries: the ones it draws. */
+    /**
+     * The maps the upload to the web map carries: the ones it draws. Of goalsPhase only the trails
+     * found and the ground flown over: a predicted phase goal -- a goal no phase trail was found in
+     * here -- stays on this machine.
+     */
     public static final Set<String> UPLOADED = Set.of(
         "terrainAge", "oldChunks", "goalsRecent", "goals1d12", "goalsAncient",
         "portals", "unfinishedChunks", "goalsPhase"
@@ -195,8 +201,11 @@ public class ChunkDataRegion {
             writer.name(field.getName());
             writer.beginObject();
 
+            boolean phaseGoals = uploadOnly && field.getName().equals("goalsPhase");
+
             for (Map.Entry<ChunkPosSerializable, Integer> entry : map.entrySet()) {
                 ChunkPosSerializable key = entry.getKey();
+                if (phaseGoals && entry.getValue() > 0 && phaseFound.getOrDefault(key, 0) != PHASE_FOUND) continue;
                 writer.name(key.x + "," + key.z);
                 writer.value(entry.getValue());
             }
