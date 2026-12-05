@@ -101,7 +101,7 @@ public class AutoTimer extends Module {
 
     private final Setting<Boolean> onNearingWall = sgGeneral.add(new BoolSetting.Builder()
         .name("on-nearing-wall")
-        .description("Also slow down while gliding at a wall: from ten ticks before the hit on, down to a quarter of full speed. With the wall out of the way the speed comes back over one second.")
+        .description("Also slow down while gliding at a wall: from twenty ticks before the hit on (a second of flight; 40 blocks at 2 blocks a tick), in proportion to the ticks left, down to a quarter of full speed from five ticks before it. With the wall out of the way the speed comes back over one second.")
         .defaultValue(true)
         .build()
     );
@@ -119,7 +119,7 @@ public class AutoTimer extends Module {
     //a wall ahead: how many ticks before the hit the timer starts to slow down, the slowest it gets, how
     //long it takes back to full speed, and the speed into a wall, in blocks a tick, below which the game
     //deals no damage for it
-    private static final double WALL_TICKS = 10;
+    private static final double WALL_TICKS = 20;
     private static final double WALL_MIN_SPEED = 0.25;
     private static final long WALL_RELEASE_MS = 1000;
     private static final double WALL_HARMLESS_SPEED = 0.3;
