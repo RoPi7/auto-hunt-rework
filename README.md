@@ -170,7 +170,10 @@ decides; in between it flies.
 - **Flight**: in the nether Baritone's elytra process flies to the goal and the follower takes off
   for it -- a jump where three blocks overhead are free, the elytra opened level on the way down;
   elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
-  goes into an empty hotbar slot when there is none in the hotbar. While the follower is on, Baritone
+  goes into an empty hotbar slot when there is none in the hotbar. A flight Baritone could not plan
+  at all ("Failed to compute path to destination") leaves its elytra process on and idle, so in the
+  air the follower asks for it again from where the account is every two seconds instead of gliding
+  down to the floor. While the follower is on, Baritone
   does not look for a landing spot within 48 blocks of a goal as it otherwise does ("Path complete,
   searching for safe landing spot..."): it circles there until the next goal comes
   (`ElytraLandingMixin`). Its emergency landing, short of rockets or elytra durability, stays, and
