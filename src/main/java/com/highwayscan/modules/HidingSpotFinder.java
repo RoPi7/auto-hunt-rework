@@ -17,23 +17,8 @@ import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.systems.modules.movement.elytrafly.ElytraFly;
-import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.block.BedBlock;
-import net.minecraft.block.Block;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.FallingBlock;
-import net.minecraft.block.ShulkerBoxBlock;
-import net.minecraft.block.TntBlock;
-import net.minecraft.item.BlockItem;
-import net.minecraft.item.ItemStack;
-import net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket;
-import net.minecraft.network.packet.c2s.play.PlayerInteractBlockC2SPacket;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
@@ -50,7 +35,8 @@ import java.util.List;
  * still-flowing chunk is the clearest mark a flight leaves behind: one near the spot is a trail
  * leading to it, and one on ground this account flew over is a trail it left itself.
  *
- * Found, the account brakes midair, puts a block under its feet to rest on and logs off.
+ * Found, the account brakes midair the way auto-regear does -- the glide left open and pitched
+ * steeply up, so it trades its speed for height -- and logs off once it has come to a stop.
  *
  * The readings are area-analysis's spawnless areas and chunk-analysis's still-flowing chunks, so
  * this module switches both on with itself, and chunk-data-manager's record of the account's own
@@ -64,13 +50,10 @@ public class HidingSpotFinder extends Module {
 
     private enum Step {
         Watching,
-        Braking,
-        Placing,
-        Settling
+        Braking
     }
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
-    private final SettingGroup sgBrake = settings.createGroup("Braking");
 
     private final Setting<Shape> shape = sgGeneral.add(new EnumSetting.Builder<Shape>()
         .name("shape")
@@ -113,34 +96,28 @@ public class HidingSpotFinder extends Module {
         .build()
     );
 
-    private final Setting<Integer> settleTicks = sgBrake.add(new IntSetting.Builder()
-        .name("settle-ticks")
-        .description("How long to wait after the block goes down for the account to come to rest on it before logging off. It logs off at the end of this wait whether or not it is standing, so that a placement the server refuses does not keep it in the air for good.")
-        .defaultValue(20)
-        .min(1)
-        .sliderMax(100)
-        .build()
-    );
-
     //the routine steps on log-debug, the spot and the logoff on log-important
     private final ChatLog chat = ChatLog.both(this);
 
-    //The midair brake, as auto-regear and auto-portal hold it: a steep pitch that kills the glide,
-    //the yaw turned towards the middle of the block column underneath. Stopped means slow enough
-    //sideways and not climbing -- sinking is what the block underneath is for.
+    //The midair brake, as auto-regear holds it: the glide left open at a steep pitch, which turns the
+    //speed into height until there is none left, the yaw turned towards the middle of the chunk it
+    //is hiding in, so what speed is left carries it there and away from the borders. Stopped means
+    //slow enough sideways and no longer climbing.
     private static final double BRAKE_STOPPED_HORIZONTAL = 0.08;
     private static final double BRAKE_STOPPED_VERTICAL = 0.15;
     private static final float BRAKE_PITCH = -80;
     private static final float BRAKE_TURN_PER_TICK = 45;
+    //this close to the chunk's middle there is no direction to turn to
+    private static final double CENTRE_REACHED = 0.5;
 
     private Step step = Step.Watching;
-    private int stepTicks = 0;
-    private boolean saidNoBlock = false;
+    //the chunk the spot was found in, whose middle the brake steers for; null for wherever it is
+    private ChunkPos parkChunk = null;
     private boolean followerWasOn = false;
     private boolean armNextTick = false;
 
     public HidingSpotFinder() {
-        super(HighwayScanAddon.CATEGORY, "hiding-spot-finder", "Brakes midair, puts a block underfoot and logs off where nothing is likely to come looking.");
+        super(HighwayScanAddon.CATEGORY, "hiding-spot-finder", "Brakes midair over the middle of the chunk and logs off where nothing is likely to come looking.");
     }
 
     public static HidingSpotFinder get() {
@@ -154,8 +131,7 @@ public class HidingSpotFinder extends Module {
     @Override
     public void onActivate() {
         step = Step.Watching;
-        stepTicks = 0;
-        saidNoBlock = false;
+        parkChunk = null;
         followerWasOn = false;
         //the modules it reads come on with the first tick, not from inside Meteor's world-join loop
         armNextTick = true;
@@ -170,17 +146,21 @@ public class HidingSpotFinder extends Module {
         JsonObject o = new JsonObject();
         o.addProperty("step", step.name());
         o.addProperty("followerWasOn", followerWasOn);
+        if (parkChunk != null) {
+            o.addProperty("chunkX", parkChunk.x);
+            o.addProperty("chunkZ", parkChunk.z);
+        }
         return o;
     }
 
     /** Back from a disconnect in the middle of parking: parked from here. */
     public String resumeState(JsonObject o) {
         followerWasOn = StateJson.bool(o, "followerWasOn");
+        parkChunk = o.has("chunkX") && o.has("chunkZ") ? new ChunkPos(o.get("chunkX").getAsInt(), o.get("chunkZ").getAsInt()) : null;
         TrailFollower follower = TrailFollower.get();
         if (follower != null && follower.isActive()) follower.toggle();
 
         step = Step.Braking;
-        stepTicks = 0;
         return "hiding-spot-finder goes on parking";
     }
 
@@ -190,7 +170,7 @@ public class HidingSpotFinder extends Module {
 
         boolean followerOff = followerWasOn;
         step = Step.Watching;
-        stepTicks = 0;
+        parkChunk = null;
         followerWasOn = false;
         return "hiding-spot-finder no longer parking" + (followerOff ? ", trail-follower left off" : "");
     }
@@ -222,40 +202,24 @@ public class HidingSpotFinder extends Module {
                 followerWasOn = follower != null && follower.isActive();
                 if (followerWasOn) follower.toggle();
 
-                stopFlying();
+                stopSteering();
+                parkChunk = mc.player.getChunkPos();
                 step = Step.Braking;
-                stepTicks = 0;
             }
 
             case Braking -> {
-                //every tick: the flight has its own ideas about staying up, and the aim has to track
-                //the drift to brake over the column it means to build in
-                stopFlying();
+                //every tick: the flights have their own ideas about where to go, and the aim has to
+                //track the drift
+                stopSteering();
+
+                //not gliding -- standing, or falling with the wings shut -- there is no flight to brake
+                if (!mc.player.isGliding()) {
+                    logOff(mc.player.isOnGround() ? "Hiding spot reached" : "Hiding spot reached, falling");
+                    return;
+                }
+
                 holdBrake();
-
-                if (mc.player.isOnGround() || brakeStopped()) {
-                    step = Step.Placing;
-                    stepTicks = 0;
-                }
-            }
-
-            case Placing -> {
-                //landed on its own while braking: nothing to place
-                if (mc.player.isOnGround() || placeBlockBelow()) {
-                    step = Step.Settling;
-                    stepTicks = 0;
-                }
-            }
-
-            case Settling -> {
-                stepTicks++;
-
-                //resting on it, or out of patience: logging off in freefall is how an account ends up in
-                //the lava it was hiding over, and waiting for a standing it may never reach keeps it
-                //hovering here for the rest of the session
-                if (mc.player.isOnGround() || stepTicks > settleTicks.get()) {
-                    logOff(mc.player.isOnGround() ? "Hiding spot reached" : "Hiding spot reached, still in the air");
-                }
+                if (brakeStopped()) logOff("Hiding spot reached, braked in the air");
             }
         }
     }
@@ -304,10 +268,9 @@ public class HidingSpotFinder extends Module {
         return false;
     }
 
-    //nothing is braked out of a flight that is still being flown
-    private void stopFlying() {
-        if (mc.player.isGliding()) mc.player.stopGliding();
-
+    //nothing is braked out of a flight that is still being steered; the glide itself stays open,
+    //since it is what the brake works with
+    private void stopSteering() {
         Pathing.cancel();
 
         AddonElytraFly efly = Modules.get().get(AddonElytraFly.class);
@@ -322,77 +285,18 @@ public class HidingSpotFinder extends Module {
         return Math.hypot(velocity.x, velocity.z) < BRAKE_STOPPED_HORIZONTAL && velocity.y < BRAKE_STOPPED_VERTICAL;
     }
 
-    //Math.floor, not a remainder: at negative coordinates a remainder measures from the wrong edge
     private void holdBrake() {
         mc.player.setPitch(BRAKE_PITCH);
 
-        double toCentreX = Math.floor(mc.player.getX()) + 0.5 - mc.player.getX();
-        double toCentreZ = Math.floor(mc.player.getZ()) + 0.5 - mc.player.getZ();
-        if (Math.abs(toCentreX) < 1e-4 && Math.abs(toCentreZ) < 1e-4) return;
+        ChunkPos chunk = parkChunk != null ? parkChunk : mc.player.getChunkPos();
+        double toCentreX = chunk.getStartX() + 8.0 - mc.player.getX();
+        double toCentreZ = chunk.getStartZ() + 8.0 - mc.player.getZ();
+        if (Math.hypot(toCentreX, toCentreZ) < CENTRE_REACHED) return;
 
         float targetYaw = (float) Math.toDegrees(Math.atan2(-toCentreX, toCentreZ));
         float correction = MathHelper.wrapDegrees(targetYaw - mc.player.getYaw());
         if (Math.abs(correction) > BRAKE_TURN_PER_TICK) correction = Math.copySign(BRAKE_TURN_PER_TICK, correction);
         mc.player.setYaw(mc.player.getYaw() + correction);
-    }
-
-    /**
-     * Puts a block two under the account's feet, the way auto-portal's midair build does: pitch
-     * straight down, the block into the hotbar, and the placement sent around the offhand so the
-     * server sees an interaction with a hand that is holding it.
-     */
-    private boolean placeBlockBelow() {
-        int slot = blockSlot();
-
-        if (slot < 0) {
-            //said once: it comes back here until something placeable turns up, hovering meanwhile
-            if (!saidNoBlock) {
-                saidNoBlock = true;
-                chat.important("[HidingSpotFinder] nothing to place under me -- waiting at the spot");
-            }
-            return false;
-        }
-
-        saidNoBlock = false;
-        String name = mc.player.getInventory().getStack(slot).getName().getString();
-
-        mc.player.setPitch(90);
-        InvUtils.move().from(slot).toHotbar(3);
-        InvUtils.swap(3, true);
-
-        BlockPos pos = mc.player.getBlockPos().down(2);
-        BlockHitResult hit = new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false);
-
-        mc.player.networkHandler.sendPacket(new PlayerActionC2SPacket(PlayerActionC2SPacket.Action.SWAP_ITEM_WITH_OFFHAND, BlockPos.ORIGIN, Direction.DOWN));
-        mc.interactionManager.sendSequencedPacket(mc.world, sequence -> new PlayerInteractBlockC2SPacket(Hand.OFF_HAND, hit, sequence));
-        mc.player.networkHandler.sendPacket(new PlayerActionC2SPacket(PlayerActionC2SPacket.Action.SWAP_ITEM_WITH_OFFHAND, BlockPos.ORIGIN, Direction.DOWN));
-        mc.player.swingHand(Hand.MAIN_HAND);
-
-        chat.debug("[HidingSpotFinder] placing " + name + " at " + pos.toShortString());
-        return true;
-    }
-
-    /**
-     * The inventory slot of a block to stand on, obsidian first, or -1. Not what would not hold: sand
-     * and its kind fall, a bed in the nether explodes, TNT likewise, and a shulker or a chest is the
-     * inventory the account is hiding with rather than a floor.
-     */
-    private int blockSlot() {
-        int fallback = -1;
-
-        for (int i = 0; i < 36; i++) {
-            ItemStack stack = mc.player.getInventory().getStack(i);
-            if (!(stack.getItem() instanceof BlockItem blockItem)) continue;
-
-            Block block = blockItem.getBlock();
-            if (block instanceof FallingBlock || block instanceof BedBlock || block instanceof TntBlock || block instanceof ShulkerBoxBlock) continue;
-            if (block == Blocks.ENDER_CHEST || block == Blocks.CHEST || block == Blocks.TRAPPED_CHEST) continue;
-
-            if (block == Blocks.OBSIDIAN) return i;
-            if (fallback < 0) fallback = i;
-        }
-
-        return fallback;
     }
 
     /**
