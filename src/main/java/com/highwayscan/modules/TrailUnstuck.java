@@ -2079,7 +2079,6 @@ final class TrailUnstuck {
     //the damage type of the last hit, noted on the network thread and acted on in the tick; the turn's
     //ticks to go and heading; and the wings-shut phase that kills the boost when there is nowhere to glide
     private volatile String pendingHurtType = null;
-    private static final int WALL_TURN_TICKS = 30;
     private int wallTurnTicksLeft = 0;
     private float wallTurnYaw = 0;
     private int lastWallHitTick = -1000;
@@ -2133,7 +2132,7 @@ final class TrailUnstuck {
 
     /**
      * Every tick, ahead of everything: a wall hit while gliding turns the account away on the clearest
-     * heading for WALL_TURN_TICKS, level; walled in, the elytra comes off for a moment to kill the
+     * heading for wall-turn-seconds, level; walled in, the elytra comes off for a moment to kill the
      * boost. True while the turn has the account.
      */
     boolean tickWallTurn() {
@@ -2229,7 +2228,7 @@ final class TrailUnstuck {
         }
 
         wallTurnYaw = escape;
-        wallTurnTicksLeft = WALL_TURN_TICKS;
+        wallTurnTicksLeft = Math.max(1, (int) Math.round(f.wallTurnSeconds.get() * 20));
         mc.player.setYaw(wallTurnYaw);
         mc.player.setPitch(-5);
 

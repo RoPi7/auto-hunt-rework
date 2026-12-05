@@ -984,6 +984,15 @@ public class TrailFollower extends Module {
         .build()
     );
 
+    public final Setting<Double> wallTurnSeconds = sgStuck.add(new DoubleSetting.Builder()
+        .name("wall-turn-seconds")
+        .description("How long a glide that has hit a wall holds the clearest heading away from it, level, before Baritone's flight is asked for again from there. Walled in, the elytra comes off for two seconds instead.")
+        .defaultValue(0.5)
+        .min(0.05)
+        .sliderMax(3)
+        .build()
+    );
+
     public final Setting<Integer> unstuckHeadroom = sgStuck.add(new IntSetting.Builder()
         .name("unstuck-headroom")
         .description("How much air a spot needs over it, in blocks, for a stuck walk to make for it to take off from.")

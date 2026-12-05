@@ -198,7 +198,7 @@ decides; in between it flies.
   Baritone failing to plan the nether flight for `segment-fail-walk-seconds` walks it somewhere else to
   ask again, a crack too low to stand up in is crawled out of, soul sand is mined on a walk
   (`dig-soul-sand-while-walking`, off), and a glide that hits a wall turns away on the clearest
-  heading. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
+  heading for `wall-turn-seconds` (0.5) before the flight is asked for again. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
   has moved on to -- Baritone's way round something leading back along the line, the goal going back
   with the account -- is held and flown to (status Backtracking) instead of moving on; got no nearer
   to in `backtrack-timeout-seconds`, one `midair-stuck-blocks` further along the line is, once. If all of that still covers less than the `hardstuck-guard`'s distances in
