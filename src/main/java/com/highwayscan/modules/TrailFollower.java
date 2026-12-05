@@ -1857,6 +1857,7 @@ public class TrailFollower extends Module {
 
         //the stuck check, every stuck-interval ticks
         unstuck.tickStuckWatch(!leaveFlightAlone && wantFlight && goal != null);
+        watchHover();
 
         //A stuck walk holds the decisions off: it sets the counter below zero. Where it runs out, a
         //walk still walking under a ceiling is given its time again (the tick is over), and any other
@@ -2381,6 +2382,30 @@ public class TrailFollower extends Module {
         return ChunkDataManager.withinCheckoutReach(mc.player.getChunkPos(), chunk);
     }
 
+    /*
+     * Baritone's elytra comes no nearer to a spot than the last node of the path it could plan, and
+     * when it finds nowhere to land there it circles that node for good. A spot's middle at Y 64 is
+     * often in the ground, and the last node then lies three or four chunks off -- outside the reach
+     * a spot counts as seen in, while the account hangs in the air with the spot in plain sight
+     * until the stuck check gives the spot up as one it could not get to. Gliding slower than
+     * HOVER_SPEED for HOVER_TICKS in a row is that circling, and a spot within HOVER_REACH_BLOCKS
+     * of it counts as seen -- every reading a spot is checked out for is in sight from there.
+     */
+    private static final double HOVER_SPEED = 6;   //blocks a second
+    private static final int HOVER_TICKS = 40;
+    private static final double HOVER_REACH_BLOCKS = 80;
+    private int hoverTicks = 0;
+
+    private void watchHover() {
+        double speed = Math.hypot(mc.player.getVelocity().x, mc.player.getVelocity().z) * 20;
+        hoverTicks = mc.player.isGliding() && speed < HOVER_SPEED ? hoverTicks + 1 : 0;
+    }
+
+    private boolean hoveringNear(ChunkPos chunk) {
+        return hoverTicks >= HOVER_TICKS
+            && Math.hypot(chunk.getCenterX() - mc.player.getX(), chunk.getCenterZ() - mc.player.getZ()) < HOVER_REACH_BLOCKS;
+    }
+
     private boolean withinFollowRange(ChunkPos chunk) {
         return Math.hypot(chunk.getCenterX() - mc.player.getX(), chunk.getCenterZ() - mc.player.getZ()) < followRange();
     }
@@ -2426,7 +2451,7 @@ public class TrailFollower extends Module {
         return best;
     }
 
-    //the nearest spot within follow range, by Manhattan distance
+    //the nearest spot within follow range, by Manhattan distance; inside the investigate radius while one is under way
     private ChunkPos nearestCheckoutSpot(ChunkPos from) {
         int reach = (int) Math.ceil(followRange() / 16.0);
         ChunkPos nearest = null;
@@ -2438,7 +2463,7 @@ public class TrailFollower extends Module {
                 if (distance >= bestDistance) continue;
 
                 ChunkPos candidate = new ChunkPos(from.x + x, from.z + z);
-                if (!isCheckoutSpot(candidate) || spotReached(candidate)) continue;
+                if (!isCheckoutSpot(candidate) || spotReached(candidate) || outsideInvestigateRadius(candidate)) continue;
 
                 bestDistance = distance;
                 nearest = candidate;
@@ -2449,7 +2474,10 @@ public class TrailFollower extends Module {
     }
 
     private void setExploreGoal(ChunkPos target) {
-        if (!target.equals(goal)) resetBacktrackWatch();
+        if (!target.equals(goal)) {
+            resetBacktrackWatch();
+            hoverTicks = 0;
+        }
 
         //an investigation is held for the area, not ended: picked up again at its goal afterwards
         if (status == Status.Investigating) {
@@ -2505,9 +2533,13 @@ public class TrailFollower extends Module {
 
         if (goal != null) {
             boolean checkout = isCheckoutSpot(goal);
-            if (checkout ? spotReached(goal) : reached(goal, reachedChunks())) {
+            boolean hovered = checkout && !spotReached(goal) && hoveringNear(goal);
+            if (checkout ? spotReached(goal) || hovered : reached(goal, reachedChunks())) {
                 if (checkout) chunkData().putCheckoutCandidate(goal, -1);
-                chat.debug("[TrailFollower] " + (checkout ? "checkout spot" : "area") + " reached: " + goal);
+                chat.debug("[TrailFollower] " + (checkout ? "checkout spot" : "area") + " reached: " + goal
+                    + (hovered ? " (Baritone circles " + Math.round(Math.hypot(goal.getCenterX() - mc.player.getX(), goal.getCenterZ() - mc.player.getZ())) + " blocks off it)" : ""));
+                //the time spent circling is not the next spot's stuck
+                if (hovered) unstuck.restartStuckMeasures();
                 goal = null;
             } else if (backtrackStalled()) {
                 if (!giveUpCheckoutSpot("no nearer in " + backtrackTimeoutSeconds.get() + "s")) {

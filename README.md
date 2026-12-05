@@ -218,8 +218,11 @@ decides; in between it flies.
   walk: from the spot within `checkoutDistance` (10) furthest off the heading, else the nearest within
   follow range, every spot reachable in steps of `checkout-cluster-gap` (6) chunks -- the ones behind
   the account first, nearest-first after that, out towards the next area, crossings taken out -- and
-  flown to the end, then back to where the trail was left. A trail passed behind is investigated
-  first. During an investigation, spots inside `max-investigate-range` are checked out too: the
+  flown to the end, then back to where the trail was left. A spot counts as seen within three
+  chunks (Manhattan), or within 80 blocks while the account has glided slower than 6 b/s for two
+  seconds: Baritone's elytra circles the last node it could plan to when it finds nowhere to land,
+  which for a spot whose middle is in the ground lies a few chunks off it. A trail passed behind is
+  investigated first. During an investigation, spots inside `max-investigate-range` are checked out too: the
   investigation is held, not ended -- its way back, return area and radius stay, and no trail passed
   behind starts another -- and once the area is done it goes on at the goal it had, its timeouts
   counted afresh; an investigation held this way survives a disconnect. A spot set off for four times, got no nearer to for `backtrack-timeout-seconds`, or got stuck
