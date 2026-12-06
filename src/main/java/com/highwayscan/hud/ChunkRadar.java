@@ -167,7 +167,7 @@ public class ChunkRadar extends HudElement {
 
     private final Setting<Boolean> renderTravelDir = sgGeneral.add(new BoolSetting.Builder()
         .name("render-travel-dir")
-        .description("Draw a line from the account along the hunt's travel direction.")
+        .description("Draw a line from the account along the travel direction: trail-follower's while it runs, else highway-scan's.")
         .defaultValue(true)
         .build()
     );
@@ -1173,8 +1173,10 @@ public class ChunkRadar extends HudElement {
         double centerX = x + getWidth() / 2.0;
         double centerY = y + getHeight() / 2.0;
 
-        if (renderTravelDir.get() && hunt != null) {
-            double yaw = hunt.travelDirYaw();
+        TrailFollower travelling = TrailFollower.get();
+        boolean followerDir = travelling != null && travelling.isActive();
+        if (renderTravelDir.get() && (followerDir || hunt != null)) {
+            double yaw = followerDir ? travelling.travelYaw() : hunt.travelDirYaw();
             double length = travelDirLineLength.get();
 
             renderer.line(centerX, centerY,

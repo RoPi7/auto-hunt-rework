@@ -121,6 +121,11 @@ public class TrailFollower extends Module {
     private static final int RETURN_REACHED_CHUNKS = 3;
     private static final int SPIRAL_REACHED_CHUNKS = 7;
 
+    //strict-travel-dir with average-travel-dir: a bearing further off the travel-dir setting than this
+    //counts as the setting, and the average bends at most so far from it -- never round the other way
+    private static final double STRICT_BEARING_MAX_OFF = 90;
+    private static final double STRICT_AVERAGE_MAX_BEND = 45;
+
     //a PickRandom run's goal: far enough down the heading not to be reached between two decisions,
     //and inside the world wherever it set off from
     private static final int LOST_TRAVEL_DISTANCE = 10_000;
@@ -345,7 +350,7 @@ public class TrailFollower extends Module {
 
     public final Setting<Boolean> strictTravelDir = sgFollowing.add(new BoolSetting.Builder()
         .name("strict-travel-dir")
-        .description("Judge goals by the travel direction rather than by the way the account is looking.")
+        .description("Judge goals by the travel direction rather than by the way the account is looking. With average-travel-dir the average stays within 45 degrees of the travel-dir setting, and goals followed more than 90 degrees off it do not pull it round.")
         .defaultValue(false)
         .build()
     );
@@ -1379,23 +1384,40 @@ public class TrailFollower extends Module {
     private final List<Double> travelBearings = new ArrayList<>();
     private ChunkPos lastBearingGoal = null;
 
-    /** The travel direction as a yaw: the trail's average bearing with average-travel-dir, else the setting's heading. */
+    /**
+     * The travel direction as a yaw: the trail's average bearing with average-travel-dir, else the
+     * setting's heading. With strict-travel-dir the setting holds the average in: a goal followed the
+     * wrong way -- one behind, flown to because nothing lay better -- would otherwise pull the
+     * average round, turning what is ahead round with it, until the account followed the trail back
+     * the way it came.
+     */
     public double travelYaw() {
         double setting = travelDirSetting().get().yaw();
         if (!averageTravelDir.get()) return setting;
+        boolean strict = strictTravelDir.get();
 
         //padded with the setting up to the count, so a fresh run eases into the trail's way
         int count = Math.max(1, travelDirAverageCount.get());
         int missing = Math.max(0, count - travelBearings.size());
 
-        double sumX = missing * -Math.sin(Math.toRadians(setting));
-        double sumZ = missing * Math.cos(Math.toRadians(setting));
+        double sumX = 0;
+        double sumZ = 0;
         for (double bearing : travelBearings) {
+            if (strict && Math.abs(TrailGoals.angleDiff(bearing, setting)) > STRICT_BEARING_MAX_OFF) {
+                missing++;
+                continue;
+            }
             sumX += -Math.sin(Math.toRadians(bearing));
             sumZ += Math.cos(Math.toRadians(bearing));
         }
+        sumX += missing * -Math.sin(Math.toRadians(setting));
+        sumZ += missing * Math.cos(Math.toRadians(setting));
 
-        return MathHelper.wrapDegrees(-Math.toDegrees(Math.atan2(sumX, sumZ)));
+        double average = MathHelper.wrapDegrees(-Math.toDegrees(Math.atan2(sumX, sumZ)));
+        if (!strict) return average;
+
+        double bend = MathHelper.clamp(TrailGoals.angleDiff(average, setting), -STRICT_AVERAGE_MAX_BEND, STRICT_AVERAGE_MAX_BEND);
+        return MathHelper.wrapDegrees(setting + bend);
     }
 
     double travelDirX() {
