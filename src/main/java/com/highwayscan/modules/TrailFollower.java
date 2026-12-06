@@ -160,7 +160,7 @@ public class TrailFollower extends Module {
 
     public enum FollowMode { Recent, Old, OldUnfollowed, Ancient, Phase, PlayerGoal, Area, Spiral, Grid, Line, Skip, SkipNew, Passive, Stay }
 
-    public enum LostBehaviour { LogOff, Stay, PickRandom }
+    public enum LostBehaviour { LogOff, Stay, PickRandom, NextPrio }
 
     //Stuck: the stuck check's soft stuck, which the next decision turns back into Following
     public enum Status { Following, Backtracking, Investigating, ExploreArea, Lost, Stuck }
@@ -260,7 +260,7 @@ public class TrailFollower extends Module {
 
     public final Setting<LostBehaviour> lostBehaviour = sgGeneral.add(new EnumSetting.Builder<LostBehaviour>()
         .name("lost-behaviour")
-        .description("What to do when there is nothing left to follow, not even within max-backtrack-range. LogOff: log off. Stay: stand and wait. PickRandom: fly off at a random heading until there is something to follow.")
+        .description("What to do when there is nothing left to follow, not even within max-backtrack-range. LogOff: log off. Stay: stand and wait. PickRandom: fly off at a random heading until there is something to follow. NextPrio: switch increase-priority on and follow whichever priority level has something; lost with it on already -- nothing at any level -- log off.")
         .defaultValue(LostBehaviour.LogOff)
         .build()
     );
@@ -2274,6 +2274,7 @@ public class TrailFollower extends Module {
                         wantFlight = false;
                     }
                     case PickRandom -> travelLostDirection("there is something to skip to in range");
+                    case NextPrio -> nextPriority("lost: nothing left to skip to within " + skipRange.get() * SkipRoute.CELL_BLOCKS + " blocks");
                 }
             }
         }
@@ -2796,7 +2797,27 @@ public class TrailFollower extends Module {
                 wantFlight = false;
             }
             case PickRandom -> travelLostDirection(lostGoalsToFollow.get() + " goals are within follow range");
+            case NextPrio -> nextPriority("lost: nothing to follow within " + maxBacktrackRange.get() + " blocks");
         }
+    }
+
+    /**
+     * NextPrio: increase-priority switched on, so the next decision follows whichever priority level
+     * has something. Lost with it on already, no level had anything (with nothing at any level the
+     * dimension's own follow mode is what got lost): a logoff, as LogOff's.
+     */
+    private void nextPriority(String reason) {
+        if (increasePriority.get()) {
+            disconnect(reason + ", nor at any priority level");
+            return;
+        }
+
+        chat.important("[TrailFollower] lost -- switching increase-priority on to follow whichever priority level has something");
+        increasePriority.set(true);
+        pickedRandomDirection = false;
+        status = Status.Following;
+        goal = null;
+        intervalCounter = scanInterval.get();
     }
 
     /** PickRandom: a heading picked once per lost run, and a goal far down it, inside the world. */

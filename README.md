@@ -153,8 +153,10 @@ decides; in between it flies.
   last `travel-dir-average-count`, eased in from the setting. It only sorts the goals: one
   behind is followed when nothing lies better. Nothing in range: the nearest goal within
   `max-backtrack-range`, whichever way (Backtracking, given up after `backtrack-timeout-seconds` without getting nearer). Nothing there:
-  **lost** -- `lost-behaviour` LogOff, Stay, or PickRandom (a random heading until
-  `lost-goals-to-follow` goals are in range).
+  **lost** -- `lost-behaviour` LogOff, Stay, PickRandom (a random heading until
+  `lost-goals-to-follow` goals are in range), or NextPrio (the old hunt's: `increase-priority` is
+  switched on, for good, and whichever priority level has something is followed; lost with it on
+  already -- no level has anything -- it logs off as LogOff does).
 - A goal counts as reached within 10 chunks in the nether, 13 elsewhere (taxicab), and is then set
   aside for the run, as is a goal that keeps coming back without being reached. Set aside is in
   memory only: the follower deletes no goal, the analysis alone takes goals out.
