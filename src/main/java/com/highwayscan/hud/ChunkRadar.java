@@ -187,6 +187,13 @@ public class ChunkRadar extends HudElement {
         .build()
     );
 
+    private final Setting<Boolean> renderFilter = sgGeneral.add(new BoolSetting.Builder()
+        .name("render-filter")
+        .description("Draws trail-follower's filter while its use-filter is on: a line along each of filter-north, -east, -south and -west, on the chunk edge between the chunks it keeps and the ones it filters out (a chunk counts by its first block), cut off at the element's edge. Trailing bounds are drawn where they have got to.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> renderPlayer = sgGeneral.add(new BoolSetting.Builder()
         .name("render-player")
         .description("Draws the account as an arrow in the middle.")
@@ -296,6 +303,13 @@ public class ChunkRadar extends HudElement {
         .name("player-color")
         .description("Color of the account's arrow.")
         .defaultValue(new SettingColor(255, 255, 255))
+        .build()
+    );
+
+    private final Setting<SettingColor> filterColor = sgColors.add(new ColorSetting.Builder()
+        .name("filter-color")
+        .description("Color of trail-follower's filter bounds (render-filter).")
+        .defaultValue(new SettingColor(255, 60, 60, 220))
         .build()
     );
 
@@ -1144,6 +1158,10 @@ public class ChunkRadar extends HudElement {
             }
         }
 
+        if (renderFilter.get() && follower != null && follower.useFilter.get()) {
+            drawFilter(renderer, follower.filterBounds(), x, y, half, scale, playerX, playerZ);
+        }
+
         if (showRanges.get()) {
             if (hunt != null && hunt.isActive()) {
                 drawInvestigateRange(renderer, hunt, x, y, half, scale, playerX, playerZ);
@@ -1345,6 +1363,30 @@ public class ChunkRadar extends HudElement {
      * reads its settings: with line-to the one segment from line-from to line-to, else the eight rays
      * out of line-from along the axes and the diagonals, to the world's edge.
      */
+    /**
+     * trail-follower's filter: the four sides of the box it keeps, on the chunk edges it really cuts
+     * at -- a chunk is kept when its first block lies inside, so the west and north sides fall on the
+     * first chunk edge at or past the bound, the east and south ones on the far edge of the chunk the
+     * bound lies in. Each side only as long as the box, which never reaches past the world border.
+     */
+    private void drawFilter(HudRenderer renderer, TrailFollower.FilterBounds bounds, double originX, double originY, int half,
+                            double scale, double playerX, double playerZ) {
+        if (bounds == null) return;
+
+        double border = 30_000_000;
+        double west = Math.max(-border, Math.ceil(bounds.west() / 16.0) * 16);
+        double east = Math.min(border, (Math.floor(bounds.east() / 16.0) + 1) * 16);
+        double north = Math.max(-border, Math.ceil(bounds.north() / 16.0) * 16);
+        double south = Math.min(border, (Math.floor(bounds.south() / 16.0) + 1) * 16);
+
+        Color col = filterColor.get();
+        //crossed bounds keep nothing: the sides are drawn as set, so it shows
+        lineBetweenWorldPoints(renderer, west, north, east, north, originX, originY, half, scale, playerX, playerZ, col);
+        lineBetweenWorldPoints(renderer, west, south, east, south, originX, originY, half, scale, playerX, playerZ, col);
+        lineBetweenWorldPoints(renderer, west, north, west, south, originX, originY, half, scale, playerX, playerZ, col);
+        lineBetweenWorldPoints(renderer, east, north, east, south, originX, originY, half, scale, playerX, playerZ, col);
+    }
+
     private void drawFollowerLine(HudRenderer renderer, TrailFollower follower, double originX, double originY, int half,
                                   double scale, double playerX, double playerZ) {
         double fromX = (follower.lineFromX.get() >> 4) * 16 + 8;
