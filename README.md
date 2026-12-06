@@ -323,10 +323,11 @@ released (`BlockBreakingKeepAliveMixin`). The old water escape is not ported.
   fall. It brakes instead: pitch -80 and the yaw turned towards the centre of the block column below,
   by at most 45 degrees a tick, held every tick until the horizontal speed is under 0.08 and the
   account is no longer climbing (vertical speed under 0.15). Then the ender chest is air-placed two
-  blocks under its feet and the account comes down onto it; the regear goes on from there. With
-  something already two blocks down the glide is simply closed over it. A chest that does not appear,
-  or no landing on it within three seconds, brakes again; three placements without a landing give the
-  regear up. Under `highway-scan` the glide is closed at once, as before: the bounce is a block or two
+  blocks under its feet and the account comes down onto it, looking straight down so the glide does
+  not carry it off the chest's column; the regear goes on from there. With something already two
+  blocks down the glide is simply closed over it. A chest that does not appear within a second, or no
+  landing on it within three seconds, brakes again; five placements without a landing give the
+  regear up. Landed beside it with no chest there, the chest is put down from the ground instead. Under `highway-scan` the glide is closed at once, as before: the bounce is a block or two
   off the road. The old midair-brake module's settings are constants here.
 - `excluded-shulkers`: shulker box colours that are never taken; every other colour is a
   candidate.
@@ -377,16 +378,25 @@ released (`BlockBreakingKeepAliveMixin`). The old water escape is not ported.
   nothing the account has to carry (an empty one first). The box goes back into the very ender chest
   slot it was taken from, whatever is there now -- what that hotbar slot held when the box came out,
   as a rule -- coming back out in its stead; nothing in the chest is picked over for it.
-- Placement: the ender chest goes on the floor beside the account; the shulker box goes above the
-  account's head wherever a block can be placed against something within two blocks and its lid
+- Placement: the ender chest goes on the floor beside the account; with no floor beside, or after two
+  placements that did not show, it is air-placed into a free block in reach around the account
+  (beside the feet, below them, beside the head, two up -- never with a solid block on top of it,
+  where it would not open). Before the chest is walked to or opened, it has to be there: a chest
+  that has not shown within a second is put down again, five times at most. The shulker box is
+  air-placed into the block right over the head, nothing to place it against needed, its lid opening
+  downwards into the head space (to a free side, else upwards, when that is blocked), so the mined box
+  drops onto the account. After three over the head that did not show, or with that block taken, it
+  goes wherever a block can be placed against something within two blocks above the head and its lid
   would have room to open. With no such spot, the block right over the head is mined when it can be
-  (not with lava about it); when it is bedrock, the floor under the feet is dug out instead -- given
-  solid ground below to land on, no lava beside, and the feet not over an edge -- so the account
-  drops a block and the box goes into what was its head space. Only after that does it walk up to
-  eight blocks to a place it can stand under one; failing that the box goes on the floor beside it,
-  and with nowhere on the floor either it is air-placed into the block right over the head, with
-  nothing to place it against, its lid opening downwards into the head space (to a free side, else
-  upwards, when that is blocked). Three refused air-places end the regear.
+  (not with lava about it) -- the box then goes over the head after all; when it is bedrock, the
+  floor under the feet is dug out instead -- given solid ground below to land on, no lava beside, and
+  the feet not over an edge -- so the account drops a block and the box goes into what was its head
+  space. Only after that does it walk up to eight blocks to a place it can stand under one; failing
+  that the box goes on the floor beside it, and with nowhere on the floor either it is air-placed
+  into any free block in reach with room for its lid. Eight placements of the box end the regear.
+- Every air-place selects its hotbar slot again once the turn towards the spot has gone out, a tick
+  or more later, and places nothing if the slot no longer holds the item: the server places whatever
+  is in hand, and a regear once put down netherrack where its ender chest was meant to go.
 - Projectiles (`block-projectiles`, `projectile-range`, `projectile-miss`): a shot on its way to the
   account is blocked with a block from the hotbar put in its path, and the regear holds its step
   while the shot is in the air. The block is placed the air-place way -- swapped into the offhand by

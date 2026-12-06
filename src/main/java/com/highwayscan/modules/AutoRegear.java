@@ -324,7 +324,10 @@ public class AutoRegear extends Module {
         echestPos = null;
         echestPlacedBelow = false;
         midairPlaceTries = 0;
-        landingTicks = 0;
+        landingSince = 0;
+        echestPlaceTries = 0;
+        echestMissingSince = -1;
+        shulkerPlaceTries = 0;
         shulkerPos = null;
         shulkerSpot = null;
         standSpot = null;
@@ -630,14 +633,25 @@ public class AutoRegear extends Module {
 
     //how often the ender chest is air-placed under a braked account before the regear is given up,
     //and how long the account may take to come down onto it
-    private static final int MIDAIR_PLACE_TRIES = 3;
+    private static final int MIDAIR_PLACE_TRIES = 5;
     private static final int MIDAIR_LANDING_TICKS = 60;
 
-    //whether the ender chest went down under the airborne account, the tries so far, and how long
-    //it has been coming down onto it
+    //how often the ender chest is put down on the ground before the regear is given up, the tries
+    //after which it goes the air-place way even onto a floor, and how long a chest that was placed
+    //may take to show before it is taken as not there
+    private static final int ECHEST_PLACE_TRIES = 5;
+    private static final int ECHEST_AIR_PLACE_AFTER = 2;
+    private static final int ECHEST_SHOW_TICKS = 20;
+
+    //whether the ender chest went down under the airborne account, the tries so far, and since
+    //when it has been coming down onto it
     private boolean echestPlacedBelow = false;
     private int midairPlaceTries = 0;
-    private int landingTicks = 0;
+    private int landingSince = 0;
+
+    //the tries on the ground so far, and since when the chest has not been where it was placed
+    private int echestPlaceTries = 0;
+    private int echestMissingSince = -1;
 
     /**
      * Whether the regear brakes in the air instead of closing the glide: gliding, with highway-scan
@@ -700,7 +714,7 @@ public class AutoRegear extends Module {
         if (!brakeStopped()) return false;
 
         BlockPos below = mc.player.getBlockPos().down(2);
-        if (!treatedAsAir(below)) {
+        if (!treatedAsAir(below) || !treatedAsAir(below.up())) {
             chat.debug("Regear: braked just over the ground -- closing the glide and landing");
             mc.player.stopGliding();
             return false;
@@ -730,11 +744,15 @@ public class AutoRegear extends Module {
         }
 
         chat.debug("Regear: braked in the air -- ender chest under the account at " + pos.toShortString() + " (try " + midairPlaceTries + ")");
+        //straight down from here, onto it: a glide looking anywhere else carries the account off
+        //the chest's column -- held so every tick until it lands, see onPostTick
+        mc.player.setPitch(90);
         ProjectileShield.airPlace(mc, pos, new FindItemResult(slot, mc.player.getInventory().getStack(slot).getCount()));
 
         echestPos = pos;
         echestPlacedBelow = true;
-        landingTicks = 0;
+        echestMissingSince = -1;
+        landingSince = tickCounter;
         currentStep = 2;
         echestPlaceDelay = 0;
         return true;
@@ -743,6 +761,7 @@ public class AutoRegear extends Module {
     /**
      * A chest placed under the airborne account: false while the account is still coming down onto
      * it. A chest that never appeared, or an account that came down beside it, goes back to the brake.
+     * Landed, step 2 looks whether the chest is there before anything else.
      */
     private boolean landedOnMidairEchest() {
         if (!echestPlacedBelow) return true;
@@ -753,8 +772,9 @@ public class AutoRegear extends Module {
         }
 
         boolean chestThere = mc.world.getBlockState(echestPos).isOf(Blocks.ENDER_CHEST);
+        int landing = tickCounter - landingSince;
 
-        if (++landingTicks > MIDAIR_LANDING_TICKS || (landingTicks > 10 && !chestThere)) {
+        if (landing > MIDAIR_LANDING_TICKS || (landing > ECHEST_SHOW_TICKS && !chestThere)) {
             chat.debug("Regear: " + (chestThere ? "not down on the ender chest in " + (MIDAIR_LANDING_TICKS / 20) + "s" : "no ender chest where it was placed") + " -- braking again");
             echestPlacedBelow = false;
             echestPos = null;
@@ -918,30 +938,74 @@ public class AutoRegear extends Module {
 
     //--- step 1: the ender chest beside the account ---------------------------------------------------------------
 
+    /**
+     * The ender chest on the floor beside the account; with no floor beside, or after
+     * ECHEST_AIR_PLACE_AFTER tries the server did not take, air-placed -- into any free block in
+     * reach around the account, nothing under it needed. Step 2 looks whether it is there.
+     */
     private boolean regearStep1() {
         if (!InvUtils.find(Items.ENDER_CHEST).found()) {
             disconnect("Regear: no ender chest found");
             return false;
         }
 
+        if (++echestPlaceTries > ECHEST_PLACE_TRIES) {
+            chat.important("Regear: the ender chest would not go down in " + ECHEST_PLACE_TRIES + " tries -- giving up this regear");
+            giveUp();
+            return false;
+        }
+
         BlockPos spot = findFloorSpotBeside();
+        boolean air = spot == null || echestPlaceTries > ECHEST_AIR_PLACE_AFTER;
+        if (spot == null) spot = findSpotInAir(this::echestOpensAt);
 
         if (spot == null) {
-            chat.important("Regear: nowhere beside the account to put the ender chest -- giving up this regear");
+            chat.important("Regear: nowhere in reach to put the ender chest -- giving up this regear");
             giveUp();
             return false;
         }
 
-        if (!placeItemAt(spot, stack -> stack.getItem() == Items.ENDER_CHEST)) {
-            chat.important("Regear: the ender chest could not be placed at " + spot.toShortString() + " -- giving up this regear");
-            giveUp();
+        Predicate<ItemStack> chest = stack -> stack.getItem() == Items.ENDER_CHEST;
+        boolean placed = air ? airPlaceItem(spot, chest, null) : placeItemAt(spot, chest);
+
+        if (!placed) {
+            chat.debug("Regear: the ender chest could not be placed at " + spot.toShortString() + " (try " + echestPlaceTries + ")");
             return false;
         }
+
+        if (air) chat.debug("Regear: ender chest air-placed at " + spot.toShortString() + " (try " + echestPlaceTries + ")");
 
         echestPos = spot;
+        echestPlacedBelow = false;
+        echestMissingSince = -1;
         currentStep = 2;
         echestPlaceDelay = 0;
         return true;
+    }
+
+    //an ender chest does not open under a solid block
+    private boolean echestOpensAt(BlockPos pos) {
+        return !solid(pos.up());
+    }
+
+    /**
+     * A free block in reach around the account for something air-placed, nearest first: beside the
+     * feet, then below them, then beside the head, then two up -- never in the account's own
+     * column, and only where `fits` says it can be used there.
+     */
+    private BlockPos findSpotInAir(Predicate<BlockPos> fits) {
+        BlockPos feet = mc.player.getBlockPos();
+        int[][] around = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}, {2, 0}, {-2, 0}, {0, 2}, {0, -2}};
+
+        for (int dy : new int[] {0, -1, 1, 2}) {
+            for (int[] d : around) {
+                BlockPos pos = feet.add(d[0], dy, d[1]);
+                if (!BlockUtils.canPlace(pos, true) || !inReach(pos) || !fits.test(pos)) continue;
+                return pos;
+            }
+        }
+
+        return null;
     }
 
     //a regear that cannot even begin: the module goes off and the hunt gets the account back
@@ -965,6 +1029,24 @@ public class AutoRegear extends Module {
             currentStep = 1;
             return false;
         }
+
+        //ground that has not come in says nothing about the chest on it
+        if (!loaded(echestPos)) return false;
+
+        //not there -- the placement did not take, or something else went down in its place: put
+        //down again rather than walked to and asked to open
+        if (!mc.world.getBlockState(echestPos).isOf(Blocks.ENDER_CHEST)) {
+            if (echestMissingSince < 0) echestMissingSince = tickCounter;
+            if (tickCounter - echestMissingSince > ECHEST_SHOW_TICKS) {
+                chat.debug("Regear: no ender chest at " + echestPos.toShortString() + " (" + blockName(echestPos) + " there) -- placing it again");
+                echestMissingSince = -1;
+                echestPos = null;
+                currentStep = mc.player.isOnGround() ? 1 : 0;
+            }
+            return false;
+        }
+
+        echestMissingSince = -1;
 
         if (!inReach(echestPos)) {
             walkTo(echestPos, new Pathing.WithinReach(echestPos, USE_REACH), "the ender chest");
@@ -1266,13 +1348,16 @@ public class AutoRegear extends Module {
     private int clearingSince = -1;
     private boolean wayCleared = false;           //tried already, done or not: not again this regear
 
-    //the last way out when nowhere else takes the box: air-placed into the block right over the head,
-    //with nothing to place it against. The face the hit goes on while it is (the box opens that
-    //way), null for an ordinary placement; and the tries, so a box the server keeps refusing ends
-    //the regear rather than going round step 4 and 5 for ever
+    //the first choice for the box: air-placed into the block right over the head, nothing to place
+    //it against needed, opening downwards. The face the hit goes on while it is (the box opens that
+    //way), null for an ordinary placement; the tries over the head, after which the other places
+    //are tried; and all tries, so a box the server keeps refusing ends the regear rather than
+    //going round step 4 and 5 for ever
     private static final int AIR_PLACE_TRIES = 3;
+    private static final int SHULKER_PLACE_TRIES = 8;
     private Direction airPlaceFace = null;
     private int airPlaceTries = 0;
+    private int shulkerPlaceTries = 0;
 
     private boolean isLava(BlockPos pos) {
         return mc.world.getBlockState(pos).isOf(Blocks.LAVA);
@@ -1450,10 +1535,14 @@ public class AutoRegear extends Module {
             return false;
         }
 
+        //right over the head first, opening downwards: the mined box then drops onto the account
+        if (shulkerSpot == null) airPlaceOverHead();
+
         if (shulkerSpot == null) {
             shulkerSpot = findShulkerSpotAbove();
 
             //nothing above takes the box: room is made over the head before anything else is tried
+            //-- the block there mined, after which it goes over the head after all
             if (shulkerSpot == null && !wayCleared && startClearing()) return false;
 
             if (shulkerSpot == null) {
@@ -1483,7 +1572,7 @@ public class AutoRegear extends Module {
                     if (shulkerSpot != null) chat.debug("Regear: nothing to place the box against above -- putting it on the floor beside me at " + shulkerSpot.toShortString());
                 }
 
-                if (shulkerSpot == null && !airPlaceOverHead()) {
+                if (shulkerSpot == null && !airPlaceBeside()) {
                     chat.important("Regear: nowhere to put the shulker box -- giving up this regear");
                     giveUp();
                     return false;
@@ -1493,8 +1582,14 @@ public class AutoRegear extends Module {
 
         stopWalking();
 
+        if (++shulkerPlaceTries > SHULKER_PLACE_TRIES) {
+            chat.important("Regear: the shulker box would not go down in " + SHULKER_PLACE_TRIES + " tries -- giving up this regear");
+            giveUp();
+            return false;
+        }
+
         boolean placed = airPlaceFace != null
-            ? airPlaceBox(shulkerSpot, airPlaceFace)
+            ? airPlaceItem(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()), airPlaceFace)
             : placeItemAt(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()));
         airPlaceFace = null;
 
@@ -1512,41 +1607,66 @@ public class AutoRegear extends Module {
     }
 
     /**
-     * The last way out: the box air-placed into the block right over the head, nothing to place it
-     * against needed. Its lid opens downwards into the head space when that is free, which it is
-     * for anybody standing up in it; else to a free side, else upwards. False when the block over
-     * the head is taken, out of reach, has no free side for the lid, or the tries are used up.
+     * The side a box at pos opens to: downwards when that is free, which over the head of anybody
+     * standing up it is; else a free side, else upwards; null with all of them solid.
+     */
+    private Direction lidSide(BlockPos pos) {
+        for (Direction side : new Direction[] {Direction.DOWN, Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP}) {
+            if (!solid(pos.offset(side))) return side;
+        }
+        return null;
+    }
+
+    /**
+     * The first choice: the box air-placed into the block right over the head, nothing to place it
+     * against needed, opening downwards into the head space (see lidSide). False when the block
+     * over the head is taken, out of reach, has no free side for the lid, or the tries over the
+     * head are used up -- the other places are tried then.
      */
     private boolean airPlaceOverHead() {
         BlockPos pos = mc.player.getBlockPos().up(2);
         if (!BlockUtils.canPlace(pos, true) || !inReach(pos)) return false;
 
-        Direction face = null;
-        for (Direction side : new Direction[] {Direction.DOWN, Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP}) {
-            if (!solid(pos.offset(side))) {
-                face = side;
-                break;
-            }
-        }
+        Direction face = lidSide(pos);
         if (face == null) return false;
 
-        if (++airPlaceTries > AIR_PLACE_TRIES) {
-            chat.important("Regear: the shulker box would not go into the air over my head in " + AIR_PLACE_TRIES + " tries");
+        if (airPlaceTries >= AIR_PLACE_TRIES) {
+            //said once: one over the limit marks it said
+            if (airPlaceTries == AIR_PLACE_TRIES) {
+                airPlaceTries++;
+                chat.debug("Regear: the shulker box would not go over my head in " + AIR_PLACE_TRIES + " tries -- trying elsewhere");
+            }
             return false;
         }
+        airPlaceTries++;
 
-        chat.debug("Regear: nowhere else for the box -- air-placing it over my head at " + pos.toShortString()
+        chat.debug("Regear: air-placing the shulker box over my head at " + pos.toShortString()
             + ", opening " + face.asString() + " (try " + airPlaceTries + ")");
         shulkerSpot = pos;
         airPlaceFace = face;
         return true;
     }
 
-    /** The box from the inventory into a hotbar slot if it is not in one, and air-placed at pos with the hit on face. */
-    private boolean airPlaceBox(BlockPos pos, Direction face) {
+    /** The last way out: the box air-placed into any free block in reach around the account with room for its lid. */
+    private boolean airPlaceBeside() {
+        BlockPos pos = findSpotInAir(spot -> lidSide(spot) != null);
+        if (pos == null) return false;
+
+        Direction face = lidSide(pos);
+        chat.debug("Regear: nowhere else for the box -- air-placing it beside me at " + pos.toShortString() + ", opening " + face.asString());
+        shulkerSpot = pos;
+        airPlaceFace = face;
+        return true;
+    }
+
+    /**
+     * The first such item into a hotbar slot if it is not in one, and air-placed at pos, the hit on
+     * face -- or on the side facing the account with face null.
+     */
+    private boolean airPlaceItem(BlockPos pos, Predicate<ItemStack> item, Direction face) {
         if (!BlockUtils.canPlace(pos, true)) return false;
 
-        FindItemResult found = InvUtils.find(stack -> allowedShulkerItem(stack.getItem()));
+        FindItemResult found = InvUtils.find(item);
         if (!found.found()) return false;
 
         int slot = found.slot();
@@ -1555,7 +1675,9 @@ public class AutoRegear extends Module {
             InvUtils.move().from(found.slot()).toHotbar(slot);
         }
 
-        ProjectileShield.airPlace(mc, pos, new FindItemResult(slot, 1), face);
+        FindItemResult block = new FindItemResult(slot, mc.player.getInventory().getStack(slot).getCount());
+        if (face == null) ProjectileShield.airPlace(mc, pos, block);
+        else ProjectileShield.airPlace(mc, pos, block, face);
         return true;
     }
 
@@ -1751,7 +1873,7 @@ public class AutoRegear extends Module {
      * shield may well have put one there.
      */
     private boolean uncapEchest() {
-        if (echestPos == null) return false;
+        if (echestPos == null || !mc.world.getBlockState(echestPos).isOf(Blocks.ENDER_CHEST)) return false;
         BlockPos above = echestPos.up();
         BlockState state = mc.world.getBlockState(above);
         if (!solid(above) || !BlockUtils.canBreak(above) || !inReach(above)) {
@@ -2370,6 +2492,9 @@ public class AutoRegear extends Module {
 
         //the brake's attitude every tick, not on the step's delay, so the aim follows the drift
         if (currentStep == 0 && brakingMidair()) holdBrake();
+
+        //and straight down onto the chest placed under it, every tick until down
+        if (currentStep == 2 && echestPlacedBelow && !mc.player.isOnGround()) mc.player.setPitch(90);
 
         if (mobPause()) return;
 

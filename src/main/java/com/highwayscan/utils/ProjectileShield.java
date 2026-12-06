@@ -4,12 +4,14 @@ import com.highwayscan.HighwayScanAddon;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
+import meteordevelopment.meteorclient.utils.player.SlotUtils;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import net.minecraft.block.ShulkerBoxBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerInteractBlockC2SPacket;
@@ -85,7 +87,9 @@ public final class ProjectileShield {
      * against the spot itself (the hit on the face that looks at the account, so no neighbour is
      * needed), swapped back with a second packet, and the main hand swung as for any placement.
      * The account is turned towards the spot first; the sequence runs once the rotation has been
-     * sent.
+     * sent. That can be a few ticks on, with other rotations queued: the slot is selected again
+     * then, and nothing is placed if it no longer holds what it held -- the server places whatever
+     * is in hand, and a regear once put down netherrack for its ender chest this way.
      */
     public static void airPlace(MinecraftClient mc, BlockPos where, FindItemResult block) {
         airPlace(mc, where, block, Direction.getFacing(mc.player.getEyePos().subtract(Vec3d.ofCenter(where))));
@@ -99,10 +103,29 @@ public final class ProjectileShield {
         Vec3d center = Vec3d.ofCenter(where);
         BlockHitResult hit = new BlockHitResult(center, face, where, false);
 
-        InvUtils.swap(block.slot(), true);
+        int slot = block.slot();
+        boolean offhand = slot == SlotUtils.OFFHAND;
+        Item item = held(mc, slot).getItem();
+
+        if (!offhand) InvUtils.swap(slot, true);
 
         Rotations.rotate(Rotations.getYaw(center), Rotations.getPitch(center), 50, () -> {
             if (mc.player == null || mc.world == null) return;
+
+            if (held(mc, slot).isEmpty() || held(mc, slot).getItem() != item) {
+                HighwayScanAddon.LOG.info("air-place at {}: slot {} no longer holds {} -- not placing", where.toShortString(), slot, item);
+                InvUtils.swapBack();
+                return;
+            }
+
+            //already in the offhand: placed from there as it is
+            if (offhand) {
+                mc.interactionManager.sendSequencedPacket(mc.world, sequence -> new PlayerInteractBlockC2SPacket(Hand.OFF_HAND, hit, sequence));
+                mc.player.swingHand(Hand.OFF_HAND);
+                return;
+            }
+
+            InvUtils.swap(slot, true);
 
             mc.player.networkHandler.sendPacket(new PlayerActionC2SPacket(PlayerActionC2SPacket.Action.SWAP_ITEM_WITH_OFFHAND, BlockPos.ORIGIN, Direction.DOWN));
             //the sequence number the game gives every block interaction, by the vanilla client's own
@@ -113,6 +136,10 @@ public final class ProjectileShield {
 
             InvUtils.swapBack();
         });
+    }
+
+    private static ItemStack held(MinecraftClient mc, int slot) {
+        return slot == SlotUtils.OFFHAND ? mc.player.getOffHandStack() : mc.player.getInventory().getStack(slot);
     }
 
     /** Anything in the air that is going to arrive, or null. */
