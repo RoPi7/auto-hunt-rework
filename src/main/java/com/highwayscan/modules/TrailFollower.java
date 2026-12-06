@@ -152,6 +152,9 @@ public class TrailFollower extends Module {
     private static final int OPEN_RETRY_TICKS = 3;
     //how long Baritone's elytra process may stay idle before it is asked again for the same goal
     private static final int ELYTRA_RESTART_TICKS = 40;
+    //how long after Baritone failed to plan the flight it is asked again, in the air
+    private static final int ELYTRA_REPLAN_TICKS = 5;
+    private int replanSaidAt = Integer.MIN_VALUE / 2;
 
     // General
 
@@ -1910,7 +1913,11 @@ public class TrailFollower extends Module {
     private void onReceiveMessage(ReceiveMessageEvent event) {
         if (event.getMessage() == null || mc.player == null) return;
         String text = event.getMessage().getString();
-        if (text.contains("Failed to compute path to destination")) elytraPlanFailedAt = tickCounter;
+        //the first failure since the flight was last asked for: the rest of a burst is the same one
+        if ((text.contains("Failed to compute path to destination") || text.contains("Failed to compute next segment")
+            || text.contains("Failed to recompute segment")) && elytraPlanFailedAt <= elytraAskedAt) {
+            elytraPlanFailedAt = tickCounter;
+        }
         unstuck.onChatMessage(text);
     }
 
@@ -3178,7 +3185,8 @@ public class TrailFollower extends Module {
     //and whether the account glided last tick (package-private for TrailUnstuck)
     ChunkPos elytraGoal = null;
     private int elytraAskedAt = Integer.MIN_VALUE / 2;
-    //the last "Failed to compute path to destination": the flight as a whole could not be planned
+    //the first "Failed to compute path to destination", "...next segment" or "Failed to recompute
+    //segment" since the flight was last asked for
     private int elytraPlanFailedAt = Integer.MIN_VALUE / 2;
     int lastJumpAt = Integer.MIN_VALUE / 2;
     private int lastOpenAt = Integer.MIN_VALUE / 2;
@@ -3203,18 +3211,26 @@ public class TrailFollower extends Module {
 
             boolean idle = !Pathing.elytraActive() && tickCounter - elytraAskedAt > ELYTRA_RESTART_TICKS;
 
-            //A flight Baritone could not plan at all ("Failed to compute path to destination") does
-            //not end its elytra process: it stays on with no line, which it never tries again, and
-            //does nothing -- the account glides down to the floor and only the takeoff from there
-            //gets it a new one. In the air it is asked again from where the account is now, as
-            //often as a stopped flight is; a streak of it still lands the account in the end, see
+            //A flight Baritone could not plan ("Failed to compute path to destination", "...next
+            //segment", "Failed to recompute segment") does not end its elytra process. With no line at
+            //all it stays on and does nothing, never trying again -- the account glides down to the
+            //floor and only the takeoff from there gets it a new one; with part of a line it circles
+            //the end of it, trying the next stretch from there every tick. In the air it is asked
+            //again from where the account is now, ELYTRA_REPLAN_TICKS after the first failure since
+            //it was last asked. Not while that ask is still being worked on: only a failure after it
+            //counts. A streak of them still lands the account in the end, see
             //TrailUnstuck.checkSegmentFailures.
             boolean unplanned = mc.player.isGliding() && Pathing.elytraActive()
-                && elytraPlanFailedAt >= elytraAskedAt && tickCounter - elytraAskedAt > ELYTRA_RESTART_TICKS;
+                && elytraPlanFailedAt > elytraAskedAt && tickCounter - elytraPlanFailedAt >= ELYTRA_REPLAN_TICKS;
 
             if ((!goal.equals(elytraGoal) || idle || unplanned) && !elytraHeldTillLanded) {
-                if (unplanned && goal.equals(elytraGoal)) chat.debug("[TrailFollower] Baritone could not plan the flight to " + goal + " -- asking again from here, in the air");
-                else if (idle && goal.equals(elytraGoal)) chat.debug("[TrailFollower] Baritone's elytra flight stopped -- asking again for " + goal);
+                if (unplanned && goal.equals(elytraGoal)) {
+                    //said once a few seconds, not at every one of them
+                    if (tickCounter - replanSaidAt > 100) chat.debug("[TrailFollower] Baritone could not plan the flight to " + goal + " -- asking again from here, in the air");
+                    replanSaidAt = tickCounter;
+                } else if (idle && goal.equals(elytraGoal)) {
+                    chat.debug("[TrailFollower] Baritone's elytra flight stopped -- asking again for " + goal);
+                }
                 requestElytraFlight(goal);
             }
 
