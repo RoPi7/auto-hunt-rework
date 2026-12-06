@@ -7,8 +7,10 @@ import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Reactions;
 import com.highwayscan.utils.Reactions.Alert;
 import meteordevelopment.meteorclient.MeteorClient;
+import meteordevelopment.meteorclient.events.packets.PacketEvent;
 import meteordevelopment.meteorclient.events.world.ChunkDataEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.settings.BlockListSetting;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.EntityTypeListSetting;
 import meteordevelopment.meteorclient.settings.EnumSetting;
@@ -23,6 +25,8 @@ import meteordevelopment.meteorclient.utils.player.PlayerUtils;
 import meteordevelopment.meteorclient.utils.render.MeteorToast;
 import meteordevelopment.meteorclient.utils.world.Dimension;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.block.entity.BarrelBlockEntity;
 import net.minecraft.block.entity.BlockEntity;
@@ -37,9 +41,13 @@ import net.minecraft.entity.EntityType;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
+import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.network.packet.s2c.play.ChunkDeltaUpdateS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.WorldChunk;
 
 import java.io.File;
 import java.io.FileReader;
@@ -51,10 +59,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Alerts on stashes: a chunk with enough chests, barrels or other storage in it as it arrives, a
- * group of entities that carry chests, and chest minecarts -- one in the nether, two or more stacked
- * within a block of each other, one standing off the middle of its block where somebody pushed it. The minecarts are
- * this module's own reading: it scans for them whenever it is on, nothing else needs to be.
+ * Alerts on stashes: a chunk with enough chests, barrels or other storage in it as it arrives (not in
+ * a mansion), a group of entities that carry chests, chest minecarts -- one in the nether, two or more
+ * stacked within a block of each other, one standing off the middle of its block where somebody pushed
+ * it -- and block updates of the alert blocks. All of it is this module's own reading: it works
+ * whenever the module is on, whatever chunk-analysis does.
  */
 public class StashAlert extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
@@ -139,6 +148,19 @@ public class StashAlert extends Module {
         .name("log-on-stash")
         .description("Logs off if a stash is found.")
         .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<List<Block>> mansionBlocks = sgGeneral.add(new BlockListSetting.Builder()
+        .name("mansionBlocks")
+        .description("Blocks which together indicate a mansion: a chunk with enough storage and all of these in it is passed over. Empty: no chunk is passed over.")
+        .defaultValue(Blocks.DARK_OAK_LOG, Blocks.OAK_PLANKS, Blocks.BIRCH_PLANKS, Blocks.DARK_OAK_PLANKS)
+        .build()
+    );
+
+    private final Setting<List<Block>> alertBlocks = sgGeneral.add(new BlockListSetting.Builder()
+        .name("alert-blocks")
+        .description("Updates of these blocks arriving signal stash activity: said in chat, and the chunk marked as still flowing.")
         .build()
     );
 
@@ -241,10 +263,52 @@ public class StashAlert extends Module {
             || chunk.barrels >= minimumStorageCountBarrels.get()
             || chunk.enderChests + chunk.furnaces + chunk.dispensersDroppers + chunk.hoppers >= minimumStorageCountOther.get();
 
-        if (chunkHasStash) {
-            stashFoundPos = pos;
-            stashFound = true;
+        if (!chunkHasStash) return;
+
+        if (inMansion(event.chunk())) {
+            HighwayScanAddon.LOG.info("StashAlert: storage at {} is in a mansion -- passed over", pos);
+            return;
         }
+
+        stashFoundPos = pos;
+        stashFound = true;
+    }
+
+    /** Whether every one of mansionBlocks is somewhere in the chunk; never with the list empty. Only asked of a chunk with a stash's worth of storage. */
+    private boolean inMansion(WorldChunk chunk) {
+        Set<Block> left = new HashSet<>(mansionBlocks.get());
+        if (left.isEmpty()) return false;
+
+        for (ChunkSection section : chunk.getSectionArray()) {
+            if (section.isEmpty()) continue;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        if (left.remove(section.getBlockState(x, y, z).getBlock()) && left.isEmpty()) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    //--- block updates of the alert blocks ----------------------------------------------------------------------
+
+    @EventHandler
+    private void onReadPacket(PacketEvent.Receive event) {
+        if (mc.world == null || alertBlocks.get().isEmpty()) return;
+
+        if (event.packet instanceof ChunkDeltaUpdateS2CPacket packet) {
+            packet.visitUpdates((pos, state) -> blockUpdate(pos, state.getBlock()));
+        } else if (event.packet instanceof BlockUpdateS2CPacket packet) {
+            blockUpdate(packet.getPos(), packet.getState().getBlock());
+        }
+    }
+
+    private void blockUpdate(BlockPos pos, Block block) {
+        if (!alertBlocks.get().contains(block)) return;
+        Modules.get().get(ChunkDataManager.class).putUnfinishedChunk(new ChunkPos(pos), 1);
+        chat.important("[StashAlert] block update received: " + block.getName().getString() + " at " + pos.toShortString());
     }
 
     @EventHandler
@@ -253,9 +317,7 @@ public class StashAlert extends Module {
 
         if (stashFound) {
             stashFound = false;
-            //not in a structure chunk-analysis recognised (a mansion)
-            ChunkDataManager chunkData = Modules.get().get(ChunkDataManager.class);
-            if (stashFoundPos != null && !chunkData.hasStructure(stashFoundPos)) {
+            if (stashFoundPos != null) {
                 ChunkPos at = stashFoundPos;
                 stashFoundPos = null;
                 alertStash("storage at " + at);

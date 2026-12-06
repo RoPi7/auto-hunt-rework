@@ -99,8 +99,15 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
-    //--- the deep pass: the readings behind portal-skip-detector, area-analysis, trail-finder and
-    //stash-alert, run only while one of them is on ---------------------------------------------------
+    public final Setting<Boolean> liteMode = sgGeneral.add(new BoolSetting.Builder()
+        .name("lite-mode")
+        .description("Only the light readings: old or new chunk (the palette), terrain age and their goals, phase trails (the edge scan, Edge scan group) and the chunks with a nether portal in them. The deep pass is skipped -- spawnless gaps, pillars, lava, air, cave disturbances, still-flowing ground, portal-skip-detector's blocks -- so portal-skip-detector, area-analysis (and hiding-spot-finder through it) get nothing new to work from. stash-alert does its own reading and is not affected. Off: everything, whichever modules are on.")
+        .defaultValue(false)
+        .build()
+    );
+
+    //--- the deep pass: the readings behind portal-skip-detector and area-analysis, run unless
+    //lite-mode is on ---------------------------------------------------------------------------------
 
     private final SettingGroup sgDeep = settings.createGroup("Deep analysis");
     private final SettingGroup sgAir = settings.createGroup("Air");
@@ -123,7 +130,7 @@ public class ChunkAnalysis extends Module {
 
     public final Setting<Boolean> pingPortals = sgDeep.add(new BoolSetting.Builder()
         .name("ping-portals")
-        .description("Chime for a chunk with a nether portal in it, and for a 1.12 area area-analysis finds.")
+        .description("Chime for a chunk with a nether portal in it (in lite-mode too), and for a 1.12 area area-analysis finds.")
         .defaultValue(true)
         .build()
     );
@@ -149,12 +156,6 @@ public class ChunkAnalysis extends Module {
         .build()
     );
 
-    private final Setting<List<Block>> alertBlocks = sgDeep.add(new BlockListSetting.Builder()
-        .name("alert-blocks")
-        .description("Updates of these blocks arriving signal stash activity: said in chat, and the chunk marked as still flowing.")
-        .build()
-    );
-
     private final Setting<Boolean> flowAirBelowCheck = sgDeep.add(new BoolSetting.Builder()
         .name("flow-air-below")
         .description("Also mark a chunk as still flowing where flowing lava has air below it.")
@@ -173,13 +174,6 @@ public class ChunkAnalysis extends Module {
         .name("rotateable-blocks")
         .description("Blocks which can rotate: one lying on its side is a pillar somebody built (sus-pillar).")
         .defaultValue(Blocks.BASALT, Blocks.DEEPSLATE)
-        .build()
-    );
-
-    private final Setting<List<Block>> mansionBlocks = sgDeep.add(new BlockListSetting.Builder()
-        .name("mansionBlocks")
-        .description("Blocks which together indicate a mansion: stash-alert passes such a chunk over.")
-        .defaultValue(Blocks.DARK_OAK_LOG, Blocks.OAK_PLANKS, Blocks.BIRCH_PLANKS, Blocks.DARK_OAK_PLANKS)
         .build()
     );
 
@@ -602,6 +596,7 @@ public class ChunkAnalysis extends Module {
             }
 
             analyzeChunk(pos);
+            scanPortals(pos);
             if (deep) deepAnalyze(pos);
             searchEdges(pos);
             processed.add(pos);
@@ -640,14 +635,45 @@ public class ChunkAnalysis extends Module {
 
     //=== the deep pass ========================================================================================
 
-    /** Whether any module that reads the deep pass is on. */
+    /** Whether the deep pass runs: always, unless lite-mode is on. */
     private boolean deepAnalysis() {
-        return active(PortalSkipDetector.class) || active(AreaAnalysis.class) || active(TrailFinder.class) || active(StashAlert.class);
+        return !liteMode.get();
     }
 
-    private static boolean active(Class<? extends Module> type) {
-        Module module = Modules.get().get(type);
-        return module != null && module.isActive();
+    //--- portals, in lite-mode too ------------------------------------------------------------------------------
+
+    /**
+     * Whether the chunk has a nether portal block in it, and what follows from one: the portal
+     * written down (the nine chunks round it portaled), the checkout spots round it ruled out with
+     * filterPortalSusSpots, ping-portals' chime and trail-finder's portal and unlinked-portal. Cheap
+     * enough for lite-mode: only the sections whose palette lists a portal are read, and only those
+     * are read block by block, since a palette can list blocks a section does not hold (a freshly
+     * generated chunk's does).
+     */
+    private void scanPortals(ChunkPos chunkPos) {
+        WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
+        if (chunk.isEmpty() || !hasPortal(chunk)) return;
+
+        chunkData().putPortal(chunkPos, 1);
+        if (filterPortalSusSpots.get()) ruleOutCheckouts(chunkPos, false);
+        if (pingPortals.get()) Reactions.chime();
+        TrailFinder finder = TrailFinder.get();
+        finder.pingOrDc(TrailFinder.Indicator.Portal, "Portal found", chunkPos);
+        if (PlayerUtils.getDimension() == Dimension.Overworld) finder.checkUnlinkedPortal(chunkPos);
+    }
+
+    private static boolean hasPortal(WorldChunk chunk) {
+        for (ChunkSection section : chunk.getSectionArray()) {
+            if (section.isEmpty() || !section.hasAny(state -> state.isOf(Blocks.NETHER_PORTAL))) continue;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        if (section.getBlockState(x, y, z).isOf(Blocks.NETHER_PORTAL)) return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private boolean neighbourChunksLoaded(ChunkPos chunkPos) {
@@ -663,9 +689,9 @@ public class ChunkAnalysis extends Module {
 
     /**
      * The readings the alert modules and the area scans work from, one column at a time from the
-     * nether roof down: portals, the least gap between two spawnable blocks in any column (spawnless
-     * areas), pillars lying on their side, flowing lava low down, suspicious air, the
-     * blocks portal-skip-detector watches for, mansions and bastions.
+     * nether roof down: the least gap between two spawnable blocks in any column (spawnless areas),
+     * pillars lying on their side, flowing lava low down, suspicious air, the blocks
+     * portal-skip-detector watches for, and bastions. Portals are scanPortals' and run in lite-mode too.
      */
     private void deepAnalyze(ChunkPos chunkPos) {
         WorldChunk chunk = mc.world.getChunk(chunkPos.x, chunkPos.z);
@@ -673,7 +699,6 @@ public class ChunkAnalysis extends Module {
 
         ChunkDataManager chunkData = chunkData();
         PortalSkipDetector detector = PortalSkipDetector.get();
-        TrailFinder finder = TrailFinder.get();
         boolean nether = PlayerUtils.getDimension() == Dimension.Nether;
         boolean surroundingLoaded = neighbourChunksLoaded(chunkPos);
         boolean oldChunk = chunkData.getOldChunk(chunkPos) == 1;
@@ -686,13 +711,10 @@ public class ChunkAnalysis extends Module {
         boolean hasAirBelow32 = false;
         boolean hasAirAboveY = false;
         int susAirCounter = 0;
-        boolean portalFound = false;
         boolean susBlockFound = false;
         int susPillars = 0;
 
-        //an unconfigured marker list is empty, and would otherwise "detect" its structure everywhere
-        List<Block> mansionLeft = new ArrayList<>(mansionBlocks.get());
-        boolean mansionConfigured = !mansionLeft.isEmpty();
+        //an unconfigured marker list is empty, and would otherwise "detect" a bastion everywhere
         List<Block> bastionLeft = new ArrayList<>(bastionBlocks.get());
         boolean bastionConfigured = !bastionLeft.isEmpty();
 
@@ -713,9 +735,6 @@ public class ChunkAnalysis extends Module {
                     BlockState state = chunk.getBlockState(deepPos);
                     Block block = state.getBlock();
 
-                    if (block == Blocks.NETHER_PORTAL) portalFound = true;
-
-                    if (mansionConfigured) mansionLeft.remove(block);
                     if (bastionConfigured) bastionLeft.remove(block);
 
                     //a pillar lying on its side
@@ -771,20 +790,7 @@ public class ChunkAnalysis extends Module {
 
         //--- what the chunk came to ------------------------------------------------------------------------
 
-        if (portalFound) {
-            chunkData.putPortal(chunkPos, 1);
-            if (filterPortalSusSpots.get()) ruleOutCheckouts(chunkPos, false);
-            if (pingPortals.get()) Reactions.chime();
-            finder.pingOrDc(TrailFinder.Indicator.Portal, "Portal found", chunkPos);
-            if (PlayerUtils.getDimension() == Dimension.Overworld) finder.checkUnlinkedPortal(chunkPos);
-        }
-
         if (susBlockFound) detector.pingOrDc(PortalSkipDetector.Indicator.SusBlocks, "Log off block found", chunkPos);
-
-        if (mansionConfigured && mansionLeft.isEmpty()) {
-            chat.important("[ChunkAnalysis] mansion detected at " + chunkPos);
-            chunkData.putHasStructure(chunkPos);
-        }
 
         //pillars lie on their side in bastions by design
         boolean hasBastion = bastionConfigured && bastionLeft.isEmpty();
@@ -1086,11 +1092,6 @@ public class ChunkAnalysis extends Module {
             chunkData().putUnfinishedChunk(chunk, 1);
             //ground still settling around them: the checkout spots two chunks round are ruled out
             ruleOutCheckouts(chunk, true);
-        }
-
-        if (alertBlocks.get().contains(block)) {
-            chunkData().putUnfinishedChunk(new ChunkPos(pos), 1);
-            chat.important("[ChunkAnalysis] block update received: " + block.getName().getString() + " at " + pos.toShortString());
         }
     }
 }

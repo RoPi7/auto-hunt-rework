@@ -59,8 +59,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * only if there is enough of it, else comes back through and hands the account to the trail
  * follower again.
  *
- * The readings come from chunk-analysis's deep pass, area-analysis and entity-analysis, which this
- * module switches on with itself.
+ * The readings come from chunk-analysis's deep pass (none with its lite-mode on), area-analysis and
+ * entity-analysis, which this module switches on with itself.
  */
 public class PortalSkipDetector extends Module {
     public final SettingGroup sgGeneral = settings.getDefaultGroup();

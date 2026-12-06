@@ -60,11 +60,11 @@ passes. See below.
 | `better-auto-log` | Meteor's AutoLog for an account nobody is watching: logs off on low health (`smart` included), on fewer than `min-totems` totems, on untrusted players, 32k and listed entities -- but only once there has been no real keyboard or mouse input for a minute, never in the login queue's waiting room, totems counted only once the server has sent the inventory and not while a regear runs. Every logoff goes through `remote-foundation` as `[AutoLog] <reason>` and switches the module off; `smart-toggle` switches it on again once health is back. The Coord log group is the old coord-log module: with `coord-log` ticked it logs off as `[CoordLog] <reason>` on crossing `log-coord-x`, `-y` or `-z` (each armed by its `log-on-*-coord`), whether the module is on or not and without the idle minute; firing unticks that wire and `coord-log` only, the module stays as it was. A new world (a join, a portal) is no crossing. |
 | `addon-elytra-fly` | `mode`: **Bounce** (below) or **Pitch40**, the overworld's sawtooth glide between `pitch40-lower-bounds` and `pitch40-upper-bounds` -- the dive at `pitch-down` flattening to `pitch-soar` below `soar-below` (a climb that tops out below it likewise), the climb at `pitch-up`, one rocket per climb above `rocket-at` and one every 45 ticks below `emergency-rocket`, rockets from the hotbar or offhand only. Pitch40 leaves the yaw to whoever flies, takes off on its own (a jump, the elytra opened level on the way down) and climbs from a low start on the emergency rockets instead of switching off; it has no stuck detector or recovery. The module sets `mode` itself when it turns on and whenever the dimension changes, in flight too: Bounce in the nether, Pitch40 in the overworld and the end; changed by hand, it holds until then. In the login queue's waiting room (within 16 blocks of 0, 0 in the end), and until a new world has come in, it waits: no mode and no heading is picked and nothing is flown. Bounce: the highway stuck detector and the set-back recovery. The heading is its `travel-dir`, one of the eight highway headings, set with the mode: switched on by hand, the account's yaw snapped to the nearest heading; started by HighwayScan, HighwayScan's `travel-dir`. The pitch is the fixed `pitch`; the Dynamic pitch group is obstacle evasion only (flatter `obstacle-pitch` while a block sticks out of the floor ahead). The centre of the road comes from the highway definitions (`NetherHighways`). |
 | `auto-regear` | Regears from a shulker box in the ender chest, in the nether or the overworld (never in the end). See below. |
-| `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals. While `portal-skip-detector`, `area-analysis`, `trail-finder` or `stash-alert` is on, also the deep pass behind them (see below). |
+| `chunk-analysis` | Reads chunks as they arrive: old/new chunk, terrain age, trail goals, the chunks with a nether portal in them, phase trails, and the deep pass behind portal-skip-detector and area-analysis (see below). `lite-mode` (off) keeps only the first five: no deep pass, so portal-skip-detector and area-analysis (and hiding-spot-finder through it) get nothing new. |
 | `portal-skip-detector` | The old indicators' suspicion levels, mob counts, areas, terrain readings, combinations and portal check. See below. |
 | `indicators` | Logs off or chimes (`LogOff`, `Ping`, `Ignore`) on `suspicious-item`, `sus-particle`, `mobs-below` and `sus-entity`, with the old lists and threshold; `adaptive-mode` and `deactivateOnHighway` as in the old indicators. Adds no weight and knows no suspicion level. The readings come from `entity-analysis`, which it switches on. |
-| `trail-finder` | The old indicators' Portals & Trails group: `unlinked-portal` (with `unlinkedPortalRadius`), `portal`, `phase-trail`, `unfollowed-old-trail` (a 1.12 goal written on ground nobody had loaded since 1.19, at most once a minute) and the unwired `new-trail`, each `LogOff`, `Ping` or `Ignore`, with `adaptive-mode` and `deactivateOnHighway`. Its readings come from chunk-analysis's deep pass (the portals, and the edge scan for phase trails, see Phase trails). |
-| `stash-alert` | Storage blocks in a chunk as it arrives (chests, barrels, the rest; mansions passed over), groups of `entityChestEntities`, `log-on-stash`. Also the chest minecarts, scanned by the module itself whenever it is on: `minecart-in-nether` and `stacked-minecarts` (2 or more chest minecarts within a block of the first one seen, that one included; a stack alerts once), each `LogOff` (the default), `Ping` or `Ignore`, and `ping-sus-minecarts`, a toast for a minecart pushed off the middle of its block. |
+| `trail-finder` | The old indicators' Portals & Trails group: `unlinked-portal` (with `unlinkedPortalRadius`), `portal`, `phase-trail`, `unfollowed-old-trail` (a 1.12 goal written on ground nobody had loaded since 1.19, at most once a minute) and the unwired `new-trail`, each `LogOff`, `Ping` or `Ignore`, with `adaptive-mode` and `deactivateOnHighway`. Its readings come from chunk-analysis's portal scan and its edge scan for phase trails (see Phase trails), both of which run in `lite-mode` too. |
+| `stash-alert` | Its own readings, whatever chunk-analysis does: storage blocks in a chunk as it arrives (chests, barrels, the rest; a chunk holding every one of `mansionBlocks` is a mansion and passed over), groups of `entityChestEntities`, `log-on-stash`, and block updates of `alert-blocks` (said in chat, the chunk marked as still flowing). Also the chest minecarts, scanned by the module itself whenever it is on: `minecart-in-nether` and `stacked-minecarts` (2 or more chest minecarts within a block of the first one seen, that one included; a stack alerts once), each `LogOff` (the default), `Ping` or `Ignore`, and `ping-sus-minecarts`, a toast for a minecart pushed off the middle of its block. |
 | `area-analysis` | The old area analysis: trail centres, thin ones (the diamond of thirteen chunks around a chunk old rather than the whole 5x5, nether) and 1.12 ones (and `trail-center-goals`, recent goals on them), packet, flow, 1.12 and spawnless areas, unusual chunk patterns, `log-on-1-12-area`, `log-on-sus-area`, `ping-sus-spots`, the combinations and the suspicion level for `portal-skip-detector`. Driven by `chunk-analysis` at the end of its tick. |
 | `entity-analysis` | The old entity analysis: weighs and counts the mobs in chunks not yet within 60 blocks, spreads the counts over `mob-cons-radius`, keeps floor items and the positions of `position-relevant-entities`, mobs in lava, high striders, odd nether entities and rockets, and hands items, particles, deep mobs and suspicious entities to `indicators`. |
 | `hiding-spot-finder` | Parks and logs off where nothing is likely to come looking: once the ground around the chunk underfoot is spawnless (area-analysis's spawn sphere, `spawn-sphere-diameter`, on newchunks as well as old ones -- not only its spawnless areas, which need an old-chunk trail centre), the account at least `border-distance` blocks inside it, no still-flowing chunk within `unfinished-radius` (diamond or square, `shape`) and none on the account's own trail within `trail-unfinished-radius`, it stops steering (trail-follower, both elytra flies and Baritone off) and brakes midair the way auto-regear does -- the glide left open and pitched steeply up, so the speed turns into height, turned towards the middle of the chunk the spot was found in -- and once it has come to a stop in the air logs off as `[HidingSpotFinder]`, switching itself off. Nothing is placed. Not gliding when it fires (standing, or falling with the wings shut), it logs off at once. `stop-the-hunt` leaves trail-follower off afterwards. Switches `chunk-analysis` and `area-analysis` on. The own trail is chunk-data-manager's: the diamond of chunks within 2 of every chunk the account enters, kept in the region files. |
@@ -587,13 +587,17 @@ no flowing lava in the outer ring of its 5x5.
 
 ### Deep analysis
 
-`chunk-analysis`'s deep pass runs while `portal-skip-detector`, `area-analysis`, `trail-finder` or
-`stash-alert` is on. Per chunk, from the nether roof down:
+Portals are looked for in every chunk, in `lite-mode` too: only the sections whose palette lists a
+portal block are read, block by block. A chunk with one has `ping-portals` chime and trail-finder's
+`portal` and `unlinked-portal` react; the nine chunks round it are *portaled*, in the region's
+`portaled` map: somebody has been there, which explains the ground, so a suspicion level or checkout
+spot they have is removed and none is written there again. Indicators still react there, without
+marking the chunk. Region files from before get the mark when they are read in.
 
-- portals (`ping-portals` chimes). The nine chunks round a chunk with a portal in it are *portaled*, in
-  the region's `portaled` map: somebody has been there, which explains the ground, so a suspicion level
-  or checkout spot they have is removed and none is written there again. Indicators still react there,
-  without marking the chunk. Region files from before get the mark when they are read in;
+`chunk-analysis`'s deep pass runs unless `lite-mode` is on (before, it ran only while
+`portal-skip-detector`, `area-analysis`, `trail-finder` or `stash-alert` was on). Per chunk, from the
+nether roof down:
+
 - the least gap between two `spawnable-blocks` in any column, for the spawnless areas;
 - `rotateable-blocks` lying on their side (pillars);
 - flowing lava below y 32 (`check-sus-lava-in-1-12-chunks`, `flow-air-below`);
@@ -605,10 +609,10 @@ no flowing lava in the outer ring of its 5x5.
   waits until the chunks around it are loaded, since it reads a block past the chunk's edge;
   `hidden-portal-spot` reads this mark;
 - `susBlocks`;
-- mansions (`mansionBlocks`) and bastions (`bastionBlocks`).
+- bastions (`bastionBlocks`), where no pillar counts.
 
-Block updates of `new-chunk-blocks` (water, lava) mark a chunk as still flowing; `alert-blocks`
-also say so in chat. The block lists default to the old profile's values. The deep readings are kept
+Block updates of `new-chunk-blocks` (water, lava) mark a chunk as still flowing (not in `lite-mode`).
+Mansions and `alert-blocks` moved to stash-alert. The block lists default to the old profile's values. The deep readings are kept
 in the region files; the isolated-air and cave-air-hole markers, which only drew on the old radar,
 are not ported, nor is the detector's own 3D rendering.
 

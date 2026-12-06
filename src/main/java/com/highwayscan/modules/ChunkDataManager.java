@@ -1093,17 +1093,6 @@ public class ChunkDataManager extends Module {
         liveMobPositions.put(chunkPos, positions);
     }
 
-    //chunks with a structure in them (a mansion), this session -- stash-alert does not count those
-    private final Set<ChunkPos> structures = ConcurrentHashMap.newKeySet();
-
-    public void putHasStructure(ChunkPos chunkPos) {
-        structures.add(chunkPos);
-    }
-
-    public boolean hasStructure(ChunkPos chunkPos) {
-        return structures.contains(chunkPos);
-    }
-
     /**
      * Counts, within radiusBlocks of a block position in the account's dimension, chunks whose
      * terrain is 1.12-era and chunks that had already been generated. Returns {oldTerrain, recent}.

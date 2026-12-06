@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Alerts on what marks a trail or the way onto one: a portal on the trail, an overworld portal with
  * no nether portal near where it maps to, and a phase trail -- the edge between two chunks that does
  * not line up, found by chunk-analysis's edge scan. Each has a reaction: log off, chime, or nothing.
- * The readings come from chunk-analysis's deep pass, which runs while this module is on.
+ * The readings come from chunk-analysis -- its portal scan and edge scan, which run in its lite-mode too.
  */
 public class TrailFinder extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
