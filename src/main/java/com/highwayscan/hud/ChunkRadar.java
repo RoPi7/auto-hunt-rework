@@ -1590,6 +1590,9 @@ public class ChunkRadar extends HudElement {
             }
         }
 
+        //the spawnless gap under the old and new chunks, so their colours show over it
+        emitSpawnlessGap(p, region);
+
         if (renderOldChunks.get()) {
             Color col = oldChunkColor.get();
             for (Map.Entry<ChunkPosSerializable, Integer> entry : region.oldChunks.entrySet()) {
@@ -1607,33 +1610,35 @@ public class ChunkRadar extends HudElement {
         emitAnalysisLayers(p, region);
     }
 
+    private void emitSpawnlessGap(Pass p, ChunkDataRegion region) {
+        if (!renderLeastSpawnlessStretch.get() || region.dimension != Dimension.Nether) return;
+
+        int threshold = spawnGapThreshold.get();
+        double mult = spawnlessStretchMult.get();
+        Color above = spawnlessGapThresholdColor.get();
+        Color above1d12 = spawnlessGapThresholdColor1d12.get();
+        Color below = spawnGapColor.get();
+        Color below1d12 = spawnGapColor1d12.get();
+
+        for (Map.Entry<ChunkPosSerializable, Integer> entry : region.leastSpawnlessStretch.entrySet()) {
+            int v = entry.getValue();
+            boolean oldTerrain = onPre1d19Terrain(region, entry.getKey());
+            Color col;
+            if (v > threshold) {
+                col = oldTerrain ? above1d12 : above;
+            } else {
+                Color c = oldTerrain ? below1d12 : below;
+                col = new Color(c.r, c.g, c.b, clamp((int) (v * mult)));
+            }
+            p.quad(entry.getKey(), col);
+        }
+    }
+
     //--- the deep analysis's layers, in the old radar's order -----------------------------------------------
 
     private void emitAnalysisLayers(Pass p, ChunkDataRegion region) {
         boolean nether = region.dimension == Dimension.Nether;
         boolean onNewChunks = renderOnNewChunks.get();
-
-        if (renderLeastSpawnlessStretch.get() && nether) {
-            int threshold = spawnGapThreshold.get();
-            double mult = spawnlessStretchMult.get();
-            Color above = spawnlessGapThresholdColor.get();
-            Color above1d12 = spawnlessGapThresholdColor1d12.get();
-            Color below = spawnGapColor.get();
-            Color below1d12 = spawnGapColor1d12.get();
-
-            for (Map.Entry<ChunkPosSerializable, Integer> entry : region.leastSpawnlessStretch.entrySet()) {
-                int v = entry.getValue();
-                boolean oldTerrain = onPre1d19Terrain(region, entry.getKey());
-                Color col;
-                if (v > threshold) {
-                    col = oldTerrain ? above1d12 : above;
-                } else {
-                    Color c = oldTerrain ? below1d12 : below;
-                    col = new Color(c.r, c.g, c.b, clamp((int) (v * mult)));
-                }
-                p.quad(entry.getKey(), col);
-            }
-        }
 
         if (renderOwnTrail.get() && !p.webMap) emitFlat(p, region, region.ownTrail, v -> v == 1, true, ownTrailColor.get());
         if (renderTrailCenters1d12.get()) emitFlat(p, region, region.trailCenters1d12, v -> v == 1, true, trailCenterColor1d12.get());
