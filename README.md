@@ -74,6 +74,7 @@ passes. See below.
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
 | `remote-foundation` | The addon's one connection to the web map server, and the one place the other modules go for anything remote: the player-state heartbeat, the website's connect/disconnect/restart commands, the session upkeep of an unattended client, and every module's logoff message. See below. |
 | `black-box` | The old flight recorder, without its shutdown and its resume: a trace in `debug/trace.log`, and a dump of the situation with the `HARDSTUCK.json` flag when a module logs the account off or a test condition fails. Switched on with `highway-scan` and `trail-follower` (`toggle-black-box`). See below. |
+| `travel` | The old travel: gets the account to `goal-x` / `goal-z` in `goal-dimension` the cheapest way -- portals, the nether highways and the open nether priced against each other -- and covers the route leg by leg with the modules that do each part. Switched on by hand or by a website goal with Travel here. See below. |
 | `clear-state` | A button: clears what the modules are in the middle of and switches itself off. Also holds the settings of what is kept across a disconnect. See below. |
 | HUD `chunk-radar` | `main-chunk-radar` marks the one radar (of several on the HUD) whose colours draw the region pictures uploaded to the web map. Terrain age, old/new chunks, the three kinds of trail goals (and, over the 1.12 ones in `unfollowed-1-12-goal-color`, those of the unfollowed 1.12 trail), the hunt's goal and return area, the highway network, the account and its travel direction (`trail-follower`'s while it runs, else `highway-scan`'s), and (`show-ranges`, on) the ranges the hunt picks goals by. `render-filter` (on) draws `trail-follower`'s filter while its `use-filter` is on: a line (`filter-color`) along each bound, on the chunk edge between the chunks kept and those filtered out, trailing bounds where they have got to. While `highway-scan` is on: its investigate activation range as a circle round the account with the edges of the min-angle cone as lines. Otherwise `trail-follower`'s, as the web map draws them (all of these in full, beyond the element's square where they are wider than it): the follow range (green) and the backtrack range (blue, dashed) as circles, the band an investigation starts from (orange: further than `investigate-min-angle` off the heading, between `min-investigate-range` and `investigate-activation-range`), and while investigating `max-investigate-range` round the return spot (cyan); in Line mode, the line it follows instead, cut off at the element's edge (magenta: line-from to line-to, or the eight rays out of line-from). `render-nether-in-overworld` (on) draws the nether's chunks under the overworld's map: every layer switched on, each nether chunk eight by eight overworld chunks large and darkened, the overworld's own chunks thinned to 70% so it shows under them; not in the web map's pictures. The Analysis group brings back the old radar's layers for the deep analysis, with the old names, defaults and colours (Analysis colors): `render-spawnless-gap` (nether; opacity by gap, its own colours above `spawn-gap-threshold` and on 1.12 ground; drawn under the old and new chunks), `render-own-trail` (off by default), `render-trail-centers` and `render-thin-trail-centers` (nether) and `render-trail-centers-1-12`, `render-flow-area-centers`, `render-packet-area-centers`, `render-phase-trails` (the chunks a phase trail was found in, half as opaque once flown over) and `render-phase-predictions` (the ones it is predicted to run through, until flown over), `render-seen-maxdist` (chunks entity-analysis has counted), `render-mob-halo` (spread mob counts, three level colours), `render-mobs`, `render-unfinished-chunks`, `render-sus-lvl` (six colours by five thresholds, the level stretched by `terrainMobWeight` and raised by portal-skip-detector's closed rings, none on portaled chunks), `renderFloorItems`, `renderOnLavaEntities`, `render-1-12-area-centers`, `render-spawnless-areas`, and in the Other group, off by default with each colour under its layer, `render-cave-disturbances` and one layer per suspicious reading (`render-sus-air-low`, `render-sus-air-high`, `render-mob-clusters`, `render-high-striders`, `render-unusual-entities`, `render-rockets`, `render-shifted-minecarts`, `render-stacked-minecarts`, each kept in a region map of its own -- they shared one before, and old files' shared map is skipped on reading), `renderCheckoutGoals` and `render-checkout-route` (trail-follower's explore-areas: the spots, and the planned walk as squares with a line through the spots still to reach), `render-seen-in-overworld` (nether chunks whose overworld side has been seen), `render-skip-spots` and `render-skip-route` (overworld, in trail-follower's skip modes: what the nether data holds unseen, as squares of eight by eight chunks in the colours of their own layers, and the route through it), `render-portals`, `render-portaled` (the nine chunks round a portal), `render-phase-trails` (new: trail-finder's phase trail chunks) and `renderFlowSimulationRadius` (area-analysis's 6-chunk square round the account). `render-on-newchunks` (on) also draws the flow-free centres, counted chunks, still-flowing chunks, floor items, lava mobs and spawnless areas on chunks generated for the account. Those layers but the flow radius, `render-own-trail` and `render-phase-predictions` are part of the web map's pictures too. |
 
@@ -87,7 +88,7 @@ Each module that says anything in chat has a **Chat** settings group with a swit
 | Module | Switches |
 | --- | --- |
 | `highway-scan`, `trail-follower`, `auto-regear`, `addon-elytra-fly`, `remote-foundation` | `log-important`, `log-debug` |
-| `chunk-analysis`, `portal-skip-detector`, `auto-portal`, `hiding-spot-finder` | `log-important`, `log-debug` |
+| `chunk-analysis`, `portal-skip-detector`, `auto-portal`, `hiding-spot-finder`, `travel` | `log-important`, `log-debug` |
 | `anchor-alert`, `chunk-data-manager`, `indicators`, `trail-finder`, `stash-alert`, `area-analysis`, `entity-analysis`, `clear-state`, `black-box` | `log-important` |
 | `auto-timer` | `log-debug` |
 
@@ -459,14 +460,18 @@ main menu too.
   Every goal sets `better-auto-log`'s `log-coord-x`/`-z`; with `logOffInput` the wire of the longer leg
   is armed and `coord-log` ticked (the module itself left alone), so the account logs off on crossing
   that coordinate; without, the X and Z wires are disarmed, as they are when the goal is cleared. The
-  goal goes into the heartbeat's `playerGoalX/Z`.
+  goal goes into the heartbeat's `playerGoalX/Z`. With `travelHereInput` the goal is `travelX` /
+  `travelZ` in `travelDim` (the goal's own dimension; missing, the goal and the account's dimension)
+  and `travel` takes the account there: the goal is reached when the travel arrives, and with
+  `logOffInput` the travel arms the coord-log wire once it is in the goal's dimension with no portal
+  left to take. A travel to the end is taken as an ordinary goal.
 - **Settings** (`accept-settings`, on; `/getSettings`) and a goal's routine apply what this addon
   has: `autoHuntInput` (`highway-scan` on/off), `elytraFlyInput` (`addon-elytra-fly`),
   `useInvestigateInput` (`HW-use-investigate`), `travelDirYawNeInput` (else `travelDirYawOwInput`)
   snapped to the nearest highway heading, `pitchInput`, `yawInput`, `autoTimerRadiusInput`
   (`auto-timer` `sample-radius`), `viewLock` (Meteor's Rotation) and `useFilterInput`
   (`trail-follower`'s `use-filter`). The old client's other keys --
-  follow modes, areas, priorities, portals, walk/travel, home dimension -- are left alone,
+  follow modes, areas, priorities, portals, walking, home dimension -- are left alone,
   listed with `log-debug`. A value of `-`, empty or `null` means "unchanged".
 - **Clears** (`/getClear`): the errand, the waiting routine and the goal, as the website says, through
   `clear-state`.
@@ -511,6 +516,41 @@ the module on and a server set.
   seen, so they write no trail goals when they arrive, and its trail goals are followed. Downloaded
   data is not sent back.
 
+### Travel
+
+`travel` is the old travel module. `TravelRoute` weighs three routes and takes the cheapest:
+- flying it all in the overworld;
+- flying across the open nether;
+- riding the nether highways: every road of `NetherHighways` for each end, one road or two with a
+  change where they run closest.
+
+Ground is priced per overworld block covered (Costs group: `highway-cost` 1, `nether-cost` 3,
+`overworld-cost` 12), plus `portal-cost` (1500) for each change of dimension, which keeps trips under
+about three hundred blocks out of the nether. `use-highways` (on) lets it ride the roads at all. A
+start within 96 blocks of a road plans no flight over to it. The route is planned when the module comes
+on, afresh after every join, and said in chat. Each leg is handed on:
+
+- **Portal**: `auto-portal` builds one where the account stands and walks in. Started again after 30 s
+  when it is off and the dimension has not changed.
+- **Open, nether**: `trail-follower` comes on and flies to the leg's end. It takes the leg's end as its
+  goal over its mode and over the website's goal, so none of its settings change. A flight that gets
+  16 blocks no nearer in 30 s is walked instead (Baritone), and a flight over to a road ends 96 blocks
+  from it.
+- **Open, overworld**: Baritone walks it. A portal can come out underground, and the walk climbs out,
+  where `trail-follower`'s takeoff only looks for headroom.
+- **Highway**: off the road (more than 2 blocks under its standing height, `addon-elytra-fly`'s
+  `yLevel` + 1, more than 24 over it, or at that height more than 3 blocks from the centre line), the
+  account walks to the road's nearest point within 96 blocks. After two walks that end off it, the leg
+  is flown in the open instead. On the road `addon-elytra-fly` rides it in Bounce along the leg; its
+  stuck detector puts a stalled ride back on the road. A worn elytra is swapped for a fresh one from
+  the inventory (`auto-regear`'s `min-item-durability`); with none the account logs off on the road.
+
+A leg ends within 64 blocks of its end. A ride also ends once past its end, and the last leg ends
+within 24 blocks of the goal, or within 72 with the flight no nearer for 30 s. A portal that comes out
+off the goal adds a last leg; a route that ends in the wrong dimension is planned again. On arrival the
+module switches off, along with whatever it switched on. The hunts it switched off stay off; a website
+routine waiting for the goal decides what runs next.
+
 ### Persistent state and clear-state
 
 Meteor starts every active module over at each rejoin. What the modules that hand the account to each
@@ -533,19 +573,20 @@ of them takes a step, every five seconds, and as the world is left.
 - `portal-skip-detector`: the errand goes on from the dimension the account is in, with `trail-follower`
   off until it is done and back on then. An errand waiting for a takeoff waits again.
 - `hiding-spot-finder`: goes on parking. `remote-foundation`: the website's goal and the routine waiting
-  for it, after a restart.
+  for it, after a restart. `travel`: plans its route afresh from wherever the account is, with the goal
+  from the file after a crash that lost the settings.
 - More than 512 blocks from where it was, or in another dimension, the hunts, the regear and the parking
   start afresh; an errand is dropped when the account was carried off within a dimension, and
   `trail-follower` goes back on.
 - After a crash Meteor only knows the switches it saved the last time a world was left. The first six
-  modules above are switched to what they were, except those switched by hand since the launch.
+  modules above and `travel` are switched to what they were, except those switched by hand since the launch.
 
 `clear-state` clears, and switches itself off with the next tick; at the main menu it clears what waits
 in the file. `clear-errand` (on): the portal errand, `auto-portal`'s build and the parking.
 `clear-trail` (on): `highway-scan` and `trail-follower` start afresh where they are. `clear-regear`
 (off): the regear; in the middle of one its shulker box stays in the world, and chat says where.
 `clear-routine` and `clear-goal` (on): the website's, which is told so that it drops its own
-(`/postClear`). No module is switched on by it: the follower an errand had switched off stays off. With
+(`/postClear`); `clear-goal` also ends a travel, whoever started it. No module is switched on by it: the follower an errand had switched off stays off. With
 `adaptive-mode` (off) the errand, the routine and the goal are cleared as soon as real keyboard or mouse
 input shows somebody is there. `resume` and `adaptive-mode` work while the module is off.
 

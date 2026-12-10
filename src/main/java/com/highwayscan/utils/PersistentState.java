@@ -12,6 +12,7 @@ import com.highwayscan.modules.HighwayScan;
 import com.highwayscan.modules.PortalSkipDetector;
 import com.highwayscan.modules.RemoteFoundation;
 import com.highwayscan.modules.TrailFollower;
+import com.highwayscan.modules.Travel;
 import meteordevelopment.meteorclient.MeteorClient;
 import meteordevelopment.meteorclient.events.game.GameJoinedEvent;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
@@ -71,7 +72,8 @@ public final class PersistentState {
     public static final String FOLLOWER = "trail-follower";
     public static final String PORTAL = "auto-portal";
     public static final String REGEAR = "auto-regear";
-    private static final List<String> PARTS = List.of(REMOTE, ERRAND, HIDING, HUNT, FOLLOWER, PORTAL, REGEAR);
+    public static final String TRAVEL = "travel";
+    private static final List<String> PARTS = List.of(REMOTE, ERRAND, HIDING, TRAVEL, HUNT, FOLLOWER, PORTAL, REGEAR);
 
     private static final long WRITE_EVERY_MS = 5_000;
 
@@ -122,7 +124,7 @@ public final class PersistentState {
     private static List<Module> watched() {
         Modules modules = Modules.get();
         return List.of(modules.get(HighwayScan.class), modules.get(TrailFollower.class), modules.get(PortalSkipDetector.class),
-            modules.get(HidingSpotFinder.class), modules.get(AutoPortal.class), modules.get(AutoRegear.class));
+            modules.get(HidingSpotFinder.class), modules.get(Travel.class), modules.get(AutoPortal.class), modules.get(AutoRegear.class));
     }
 
     private static Set<String> activeNames() {
@@ -238,6 +240,7 @@ public final class PersistentState {
         add(o, REMOTE, modules.get(RemoteFoundation.class).saveState());
         add(o, ERRAND, modules.get(PortalSkipDetector.class).saveState());
         add(o, HIDING, modules.get(HidingSpotFinder.class).saveState());
+        add(o, TRAVEL, modules.get(Travel.class).saveState());
         add(o, HUNT, modules.get(HighwayScan.class).saveState());
         add(o, FOLLOWER, modules.get(TrailFollower.class).saveState());
         add(o, PORTAL, modules.get(AutoPortal.class).saveState());
@@ -392,6 +395,10 @@ public final class PersistentState {
             if (samePlace) note(done, modules.get(HidingSpotFinder.class).resumeState(state));
             else dropped.add("the parking of hiding-spot-finder");
         }
+
+        //planned afresh from wherever the account is, so wherever that is
+        state = StateJson.object(saved, TRAVEL);
+        if (state != null) note(done, modules.get(Travel.class).resumeState(state));
 
         state = StateJson.object(saved, HUNT);
         if (state != null && modules.get(HighwayScan.class).isActive()) {

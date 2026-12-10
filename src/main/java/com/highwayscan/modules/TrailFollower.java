@@ -1974,11 +1974,13 @@ public class TrailFollower extends Module {
 
         FollowMode mode = currentMode();
 
-        //the website's goal takes over from every mode
+        //the end of a travel's leg, else the website's goal, takes over from every mode
+        Travel travel = Travel.get();
+        ChunkPos travelling = travel == null ? null : travel.flightGoal();
         RemoteFoundation remote = RemoteFoundation.get();
-        ChunkPos website = ignoreWebsiteGoal.get() || remote == null ? null : remote.remoteGoalHere();
+        ChunkPos website = travelling != null ? travelling : ignoreWebsiteGoal.get() || remote == null ? null : remote.remoteGoalHere();
         if (website != null) {
-            if (!website.equals(goal)) chat.important("[TrailFollower] flying to the website's goal " + website);
+            if (!website.equals(goal)) chat.important("[TrailFollower] flying to " + (travelling != null ? "the end of travel's leg " : "the website's goal ") + website);
             goal = website;
             //whatever the trail had going is dropped: the website's goal is followed afresh after it
             status = Status.Following;

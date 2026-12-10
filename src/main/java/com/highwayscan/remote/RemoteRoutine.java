@@ -25,9 +25,9 @@ import java.util.Set;
  * Only what this addon has is applied: the hunt on or off, the flight on or off, the view, whether
  * trails are investigated, the travel direction (snapped to the nearest highway heading), the
  * auto-timer's radius, the view lock and trail-follower's use-filter. Every other key the old client
- * knew -- follow modes, areas, priorities, portals, walking, travelling -- is listed in
- * {@link #ignored} and left alone.
- * logOff is the goal's business (better-auto-log's coord-log armed for the arrival), not applied here.
+ * knew -- follow modes, areas, priorities, portals, walking -- is listed in {@link #ignored} and left
+ * alone. logOff and travelHere are the goal's business (better-auto-log's coord-log armed for the
+ * arrival; the travel module started for travelX/travelZ/travelDim), not applied here.
  */
 public final class RemoteRoutine {
     public Boolean activate;
@@ -35,6 +35,7 @@ public final class RemoteRoutine {
     public Boolean useInvestigate;
     public Boolean viewLock;
     public Boolean logOff;
+    public Boolean travelHere;
     public Float pitch;
     public Float yaw;
     public Double travelDirYawNether;
@@ -83,6 +84,7 @@ public final class RemoteRoutine {
                     case "useInvestigateInput" -> r.useInvestigate = Boolean.parseBoolean(value);
                     case "viewLock" -> r.viewLock = Boolean.parseBoolean(value);
                     case "logOffInput" -> r.logOff = Boolean.parseBoolean(value);
+                    case "travelHereInput" -> r.travelHere = Boolean.parseBoolean(value);
                     case "pitchInput" -> r.pitch = Float.parseFloat(value);
                     case "yawInput" -> r.yaw = Float.parseFloat(value);
                     case "travelDirYawNeInput" -> r.travelDirYawNether = Double.parseDouble(value);

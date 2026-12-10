@@ -20,6 +20,7 @@ import com.highwayscan.modules.ChunkDataManager;
 import com.highwayscan.modules.ClearState;
 import com.highwayscan.modules.RemoteFoundation;
 import com.highwayscan.modules.TrailFollower;
+import com.highwayscan.modules.Travel;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.BaritoneMixinPlugin;
 import com.highwayscan.pathing.Pathing;
@@ -70,6 +71,7 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new AnchorAlert());
         Modules.get().add(new BetterAutoLog());
         Modules.get().add(new AutoPortal());
+        Modules.get().add(new Travel());
         Modules.get().add(new PortalSkipDetector());
         Modules.get().add(new Indicators());
         Modules.get().add(new TrailFinder());

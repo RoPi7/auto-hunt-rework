@@ -709,6 +709,10 @@ public class RemoteFoundation extends Module {
     private Heading goalHeading = null;
     private RemoteRoutine pendingRoutine = null;
     private long lastReheadingMs = 0;
+    //a goal with Travel here: the travel module goes there, in the goal's own dimension, and says when it
+    //has arrived; and whether its arrival is to log off (coord-log, armed by the travel)
+    private boolean goalTravel = false;
+    private boolean goalLogOff = false;
 
     //whether the above is this run's own: a goal came, was cleared or was cancelled, or was read back
     private boolean goalKnown = false;
@@ -734,6 +738,8 @@ public class RemoteFoundation extends Module {
         o.addProperty("z", goalZ);
         o.addProperty("dimension", goalDimension.name());
         o.addProperty("heading", goalHeading.name());
+        if (goalTravel) o.addProperty("travel", true);
+        if (goalLogOff) o.addProperty("logOff", true);
         if (pendingRoutine != null) o.add(ROUTINE, pendingRoutine.payload);
         return o;
     }
@@ -752,6 +758,8 @@ public class RemoteFoundation extends Module {
         goalZ = StateJson.integer(o, "z", 0);
         goalDimension = dimension;
         goalHeading = heading;
+        goalTravel = StateJson.bool(o, "travel");
+        goalLogOff = StateJson.bool(o, "logOff");
         JsonObject routine = StateJson.object(o, ROUTINE);
         pendingRoutine = routine == null ? null : RemoteRoutine.parse(routine);
         return "the website's goal " + goalX + " " + goalZ + (pendingRoutine != null ? " with the routine waiting for it" : "");
@@ -855,22 +863,48 @@ public class RemoteFoundation extends Module {
 
         RemoteRoutine routine = RemoteRoutine.parse(payload);
 
+        //Travel here: where the goal was pointed at, in that dimension (travelX/travelZ/travelDim), not
+        //the copy in the account's dimension that goalX/goalZ are
+        boolean travel = Boolean.TRUE.equals(routine.travelHere);
+        int hereX = x;
+        int hereZ = z;
+        Dimension dimension = PlayerUtils.getDimension();
+        if (travel) {
+            Dimension travelDimension = travelDimension(RemoteRoutine.string(payload, "travelDim"), dimension);
+            if (travelDimension == Dimension.Overworld || travelDimension == Dimension.Nether) {
+                x = coordinate(payload, "travelX", x);
+                z = coordinate(payload, "travelZ", z);
+                dimension = travelDimension;
+            } else {
+                chat.important("[RemoteFoundation] a goal to travel to in the " + travelDimension + " -- travel does not go there, taken as an ordinary goal");
+                travel = false;
+            }
+        }
+
         goalKnown = true;
         goalX = x;
         goalZ = z;
-        goalDimension = PlayerUtils.getDimension();
+        goalDimension = dimension;
+        goalTravel = travel;
         boolean logOffOnArrival = Boolean.TRUE.equals(routine.logOff);
-        String armed = BetterAutoLog.get().armForGoal(x, z, logOffOnArrival);
+        goalLogOff = travel && logOffOnArrival;
+        //a travel's coord-log is armed by the travel, once it is in the goal's dimension
+        String armed = BetterAutoLog.get().armForGoal(x, z, logOffOnArrival && !travel);
         TrailFollower follower = TrailFollower.get();
-        if (follower != null) follower.anchorFilterOn(x, z);
+        if (follower != null) follower.anchorFilterOn(hereX, hereZ);
         pendingRoutine = policy.equals("now") ? null : routine;
         if (policy.equals("now")) applyRoutine(routine, "goal settings");
 
-        //after the routine: the goal decides the direction, whatever travel yaw came with it
-        headForGoal();
+        //after the routine: the goal decides the direction, whatever travel yaw came with it -- a
+        //travel's own, its legs
+        if (travel) goalHeading = headingTowards(x + 0.5, z + 0.5);
+        else headForGoal();
         lastReheadingMs = System.currentTimeMillis();
 
-        chat.important("[RemoteFoundation] goal " + x + " " + z + " from the website -- flying " + goalHeading
+        String travelling = travel ? Travel.get().startTravel(x, z, dimension) : null;
+        if (logOffOnArrival && travel) armed = "coord-log armed once in the " + dimension;
+
+        chat.important("[RemoteFoundation] goal " + x + " " + z + " from the website -- " + (travel ? travelling : "flying " + goalHeading)
             + (pendingRoutine != null ? ", routine waiting for it" : "") + (armed != null ? ", " + armed : ""));
         HighwayScanAddon.LOG.info("RemoteFoundation: goal {} {} ({}), heading {}, routine {}, {}", x, z, goalDimension, goalHeading,
             pendingRoutine != null ? "waiting" : "none", armed != null ? armed : "no logoff");
@@ -884,6 +918,8 @@ public class RemoteFoundation extends Module {
      */
     private void tickGoal(long now) {
         if (goalX == null || mc.player == null || PlayerUtils.getDimension() != goalDimension) return;
+        //a travel says itself when it has arrived
+        if (goalTravel && Travel.get().isActive()) return;
 
         double dx = goalX + 0.5 - mc.player.getX();
         double dz = goalZ + 0.5 - mc.player.getZ();
@@ -910,6 +946,8 @@ public class RemoteFoundation extends Module {
         goalDimension = null;
         goalHeading = null;
         pendingRoutine = null;
+        goalTravel = false;
+        goalLogOff = false;
 
         chat.important("[RemoteFoundation] reached the goal " + where);
         HighwayScanAddon.LOG.info("RemoteFoundation: reached the goal {}", where);
@@ -917,6 +955,39 @@ public class RemoteFoundation extends Module {
         if (routine != null) {
             applyRoutine(routine, "routine at the goal");
             postRoutineCompleted(routine.routineId);
+        }
+    }
+
+    /** Travel: whether the website's goal is this travel's and is to log off on arrival. */
+    public boolean travelLogOff(int x, int z, Dimension dimension) {
+        return goalLogOff && travelling(x, z, dimension);
+    }
+
+    /** Travel: arrived. When the website's goal was this travel's, it is reached: the routine waiting for it starts. */
+    public void travelArrived(int x, int z, Dimension dimension) {
+        if (travelling(x, z, dimension)) goalReached();
+    }
+
+    private boolean travelling(int x, int z, Dimension dimension) {
+        return goalTravel && goalX != null && goalX == x && goalZ == z && goalDimension == dimension;
+    }
+
+    //the website names the dimension in the waypoint's own words; missing or unknown is the account's
+    private static Dimension travelDimension(String name, Dimension otherwise) {
+        if (RemoteRoutine.unset(name)) return otherwise;
+        if (name.equalsIgnoreCase("Overworld")) return Dimension.Overworld;
+        if (name.equalsIgnoreCase("Nether")) return Dimension.Nether;
+        if (name.equalsIgnoreCase("End") || name.equalsIgnoreCase("The End")) return Dimension.End;
+        return otherwise;
+    }
+
+    private static int coordinate(JsonObject payload, String key, int otherwise) {
+        String raw = RemoteRoutine.string(payload, key);
+        if (RemoteRoutine.unset(raw)) return otherwise;
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            return otherwise;
         }
     }
 
@@ -986,6 +1057,8 @@ public class RemoteFoundation extends Module {
             goalZ = null;
             goalDimension = null;
             goalHeading = null;
+            goalTravel = false;
+            goalLogOff = false;
             BetterAutoLog.get().disarmGoalWires();
         }
 

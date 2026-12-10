@@ -67,7 +67,7 @@ public class ClearState extends Module {
 
     public final Setting<Boolean> clearGoal = sgGeneral.add(new BoolSetting.Builder()
         .name("clear-goal")
-        .description("Forgets the goal the website set, and drops one still pending there.")
+        .description("Forgets the goal the website set, and drops one still pending there; ends a travel, whoever started it.")
         .defaultValue(true)
         .build()
     );
@@ -164,6 +164,12 @@ public class ClearState extends Module {
             if (goal) forget.add(PersistentState.REMOTE);
         }
 
+        //a travel goes somewhere as much as the website's goal does, whoever started it
+        if (goal) {
+            add(done, Travel.get().clearTravel());
+            forget.add(PersistentState.TRAVEL);
+        }
+
         if (trail) {
             add(done, modules.get(HighwayScan.class).clearTrail());
             add(done, modules.get(TrailFollower.class).clearTrail());
@@ -213,7 +219,7 @@ public class ClearState extends Module {
             RemoteFoundation remote = RemoteFoundation.get();
             boolean underWay = clearErrand.get() && detector.errandUnderWay()
                 || clearRoutine.get() && remote.routineWaiting()
-                || clearGoal.get() && remote.remoteGoal() != null;
+                || clearGoal.get() && (remote.remoteGoal() != null || Travel.get().isActive());
 
             if (underWay) clear(Origin.adaptive, clearErrand.get(), false, false, clearRoutine.get(), clearGoal.get());
         }
