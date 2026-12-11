@@ -45,7 +45,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * the player's inventory (the Put button). The moving is inventory-tweaks' steal and dump, done on the
  * client thread one shift-click at a time with the same delays, and only for marked stacks.
  *
- * An item is marked when it is on the items list and has the enchantments (with OR one of them, with
+ * An item (with single-items on) is marked when it is on the items list and has the enchantments (with OR one of them, with
  * AND all; enchanted books count by what they store); an empty list leaves that part out, and with both
  * empty no item is marked. A shulker box is marked by what it holds: the stacks
  * of the shulker items (every item when that list is empty) fill it to between fill-min-percent and
@@ -64,6 +64,7 @@ public class AdvancedStealer extends Module {
     private static final long TICK_MS = 50;
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
+    private final SettingGroup sgItems = settings.createGroup("Items");
     private final SettingGroup sgShulkers = settings.createGroup("Shulkers");
     private final SettingGroup sgHighlight = settings.createGroup("Highlight");
     private final SettingGroup sgMove = settings.createGroup("Take and Put");
@@ -75,23 +76,33 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
-    private final Setting<List<Item>> items = sgGeneral.add(new ItemListSetting.Builder()
-        .name("items")
-        .description("Items that are marked. Empty: any item with the enchantments. Shulker boxes are marked by the Shulkers group instead.")
+    private final Setting<Boolean> singleItems = sgItems.add(new BoolSetting.Builder()
+        .name("single-items")
+        .description("Marks single items (anything but shulker boxes) by the items and enchantments lists. Off: only shulker boxes are marked.")
+        .defaultValue(true)
         .build()
     );
 
-    private final Setting<Set<RegistryKey<Enchantment>>> enchantments = sgGeneral.add(new EnchantmentListSetting.Builder()
+    private final Setting<List<Item>> items = sgItems.add(new ItemListSetting.Builder()
+        .name("items")
+        .description("Items that are marked. Empty: any item with the enchantments. Shulker boxes are marked by the Shulkers group instead.")
+        .visible(singleItems::get)
+        .build()
+    );
+
+    private final Setting<Set<RegistryKey<Enchantment>>> enchantments = sgItems.add(new EnchantmentListSetting.Builder()
         .name("enchantments")
         .description("Enchantments an item has to have to be marked, on top of being on the items list. Enchanted books count by what they store. Empty: no enchantment needed.")
         .defaultValue()
+        .visible(singleItems::get)
         .build()
     );
 
-    private final Setting<Combination> enchantmentCombination = sgGeneral.add(new EnumSetting.Builder<Combination>()
+    private final Setting<Combination> enchantmentCombination = sgItems.add(new EnumSetting.Builder<Combination>()
         .name("enchantment-combination")
         .description("OR: an item with any of the enchantments is marked. AND: it has to have every one of them.")
         .defaultValue(Combination.OR)
+        .visible(singleItems::get)
         .build()
     );
 
@@ -268,6 +279,7 @@ public class AdvancedStealer extends Module {
     }
 
     private boolean itemMarked(ItemStack stack) {
+        if (!singleItems.get()) return false;
         List<Item> wantedItems = items.get();
         Set<RegistryKey<Enchantment>> wantedEnchantments = enchantments.get();
         if (wantedItems.isEmpty() && wantedEnchantments.isEmpty()) return false;
