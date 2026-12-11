@@ -1,6 +1,7 @@
 package com.highwayscan;
 
 import com.highwayscan.hud.ChunkRadar;
+import com.highwayscan.modules.AdvancedStealer;
 import com.highwayscan.modules.AnchorAlert;
 import com.highwayscan.modules.AreaAnalysis;
 import com.highwayscan.modules.AutoPortal;
@@ -80,6 +81,7 @@ public class HighwayScanAddon extends MeteorAddon {
         Modules.get().add(new RemoteFoundation());
         Modules.get().add(new ClearState());
         Modules.get().add(new BlackBox());
+        Modules.get().add(new AdvancedStealer());
 
         Hud.get().register(ChunkRadar.INFO);
 

@@ -73,6 +73,7 @@ passes. See below.
 | `auto-timer` | Slows the game down in proportion to how near the nearest unloaded chunk is; full speed in danger and for `join-grace-seconds` (8) after a join. With `on-server-backlog` (on) it also slows down while the web map server has more than 20 uploaded regions left to draw, to 20/queued of full speed. With `on-nearing-wall` (on) it also slows down while gliding at a wall: from twenty ticks before the hit on (40 blocks at 2 blocks a tick), in proportion to the ticks left, down to a quarter of full speed from five ticks before it, and back up over one second once the wall is out of the way. |
 | `anchor-alert` | Warns (chat, sound, optionally a logoff) about an uncharged respawn anchor nearby. |
 | `remote-foundation` | The addon's one connection to the web map server, and the one place the other modules go for anything remote: the player-state heartbeat, the website's connect/disconnect/restart commands, the session upkeep of an unattended client, and every module's logoff message. See below. |
+| `advanced-stealer` | Marks items and shulker boxes in inventories by filters and moves the marked ones: Take and Put buttons in containers, a middle click, and an auto-take. See below. |
 | `black-box` | The old flight recorder, without its shutdown and its resume: a trace in `debug/trace.log`, and a dump of the situation with the `HARDSTUCK.json` flag when a module logs the account off or a test condition fails. Switched on with `highway-scan` and `trail-follower` (`toggle-black-box`). See below. |
 | `travel` | The old travel: gets the account to `goal-x` / `goal-z` in `goal-dimension` the cheapest way -- portals, the nether highways and the open nether priced against each other -- and covers the route leg by leg with the modules that do each part. Switched on by hand or by a website goal with Travel here. See below. |
 | `clear-state` | A button: clears what the modules are in the middle of and switches itself off. Also holds the settings of what is kept across a disconnect. See below. |
@@ -716,6 +717,34 @@ menus too, so a client sitting at a disconnect screen is still traced.
 Not ported: the old box's client shutdown (`shutdown-on-trip`, `shutdown-on-logoff`, a test's
 `shutdownOnFail`) and its `resume.json`, which `PersistentState` covers. The hardstuck guard is
 trail-follower's.
+
+### Advanced stealer
+
+`advanced-stealer` marks stacks and moves only the marked ones.
+
+- **Marks**: an item is marked when it is on `items` and has the `enchantments`: with
+  `enchantment-combination` OR (the default) one of them, with AND every one; enchanted books count by
+  the enchantments they store. Either list left empty is left out (`items` empty: any item with the
+  enchantments); with both empty no item is marked. A shulker box is marked by what it holds (Shulkers
+  group, `shulkers` on). The stacks of `shulker-items` count together towards its fill, each as its share
+  of a full stack, a full stack in each of its 27 slots being 100%; the fill has to lie between
+  `fill-min-percent` (0) and `fill-max-percent` (100). With `combination` OR (the default) at least one of
+  the shulker items has to be in it, with AND every one of them. With `shulker-items` empty every item
+  counts, and every shulker box in the fill range is marked, an empty one too when the minimum is 0.
+  With `shulker-enchantments` only the stacks that have them count, towards the fill and as shulker
+  items (`shulker-enchantment-combination` OR: one of them, AND: every one; books by what they store);
+  with `shulker-items` empty the box then has to hold at least one such stack.
+- **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
+  `shulker-color` for shulker boxes.
+- **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
+  (on) puts Take and Put above the container's top right corner, clear of inventory-tweaks' Steal and Dump.
+  Take moves the marked stacks out of the container into the player's inventory, Put the marked stacks of
+  the player's inventory into the container. `middle-click` (on) takes, as Take does; over a shulker box
+  or ender chest the click is left to `better-tooltips` when that opens contents with it. `auto-take`
+  (off) takes on its own `auto-take-delay` (250 ms) after the container opened, once per container.
+- Stacks move one shift-click at a time, `delay` (20 ms) plus up to `random-delay` (50 ms) apart, as
+  inventory-tweaks' steal does, but on the client thread. A stack that does not fit stays where it is. The
+  move stops when the container closes.
 
 ### Chunk data files
 
