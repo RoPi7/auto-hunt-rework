@@ -51,7 +51,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * of the shulker items (every item when that list is empty) fill it to between fill-min-percent and
  * fill-max-percent, counted together, each stack as its share of a full stack; with OR at least one of
  * them is in it, with AND every one of them. With shulker enchantments only the stacks that have them
- * (any or all) count at all.
+ * (any or all) count at all. invert-filter counts every other stack instead, and leaves the decision
+ * to the fill range alone.
  */
 public class AdvancedStealer extends Module {
     public enum Combination { AND, OR }
@@ -140,11 +141,19 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
+    private final Setting<Boolean> invertFilter = sgShulkers.add(new BoolSetting.Builder()
+        .name("invert-filter")
+        .description("Every stack but those fitting the shulker items and shulker enchantments counts towards the fill; the fill range alone then decides.")
+        .defaultValue(false)
+        .visible(shulkers::get)
+        .build()
+    );
+
     private final Setting<Combination> combination = sgShulkers.add(new EnumSetting.Builder<Combination>()
         .name("combination")
-        .description("OR: a shulker box holding any of the shulker items is marked. AND: it has to hold every one of them.")
+        .description("OR: a shulker box holding any of the shulker items is marked. AND: it has to hold every one of them. Not used with invert-filter.")
         .defaultValue(Combination.OR)
-        .visible(shulkers::get)
+        .visible(() -> shulkers.get() && !invertFilter.get())
         .build()
     );
 
@@ -315,8 +324,9 @@ public class AdvancedStealer extends Module {
         ContainerComponent contents = stack.get(DataComponentTypes.CONTAINER);
         if (contents != null) {
             for (ItemStack inside : contents.iterateNonEmpty()) {
-                if (!wanted.isEmpty() && !wanted.contains(inside.getItem())) continue;
-                if (!enchanted(inside, wantedEnchantments, shulkerEnchantmentCombination.get())) continue;
+                boolean fits = (wanted.isEmpty() || wanted.contains(inside.getItem()))
+                    && enchanted(inside, wantedEnchantments, shulkerEnchantmentCombination.get());
+                if (fits == invertFilter.get()) continue;
                 present.add(inside.getItem());
                 fullStacks += (double) inside.getCount() / inside.getMaxCount();
             }
@@ -324,6 +334,7 @@ public class AdvancedStealer extends Module {
 
         double percent = fullStacks * 100 / SHULKER_SLOTS;
         if (percent < fillMinPercent.get() || percent > fillMaxPercent.get()) return false;
+        if (invertFilter.get()) return true;
         //no filter at all: the fill alone; enchantments alone: at least one stack that has them
         if (wanted.isEmpty()) return wantedEnchantments.isEmpty() || !present.isEmpty();
         return combination.get() == Combination.AND ? present.containsAll(wanted) : !present.isEmpty();

@@ -722,18 +722,21 @@ trail-follower's.
 
 `advanced-stealer` marks stacks and moves only the marked ones.
 
-- **Marks**: with `single-items` (Items group, on) an item is marked when it is on `items` and has the
-  `enchantments`: with `enchantment-combination` OR (the default) one of them, with AND every one;
-  enchanted books count by the enchantments they store. Off, only shulker boxes are marked. Either list left empty is left out (`items` empty: any item with the
-  enchantments); with both empty no item is marked. A shulker box is marked by what it holds (Shulkers
-  group, `shulkers` on). The stacks of `shulker-items` count together towards its fill, each as its share
+- **Item marks**: with `single-items` (Items group, on) an item is marked when it is on `items` and has
+  the `enchantments`: with `enchantment-combination` OR (the default) one of them, with AND every one;
+  enchanted books count by the enchantments they store. Either list left empty is left out (`items`
+  empty: any item with the enchantments); with both empty no item is marked. Off, only shulker boxes
+  are marked.
+- **Shulker marks**: a shulker box is marked by what it holds (Shulkers group, `shulkers` on). The stacks of `shulker-items` count together towards its fill, each as its share
   of a full stack, a full stack in each of its 27 slots being 100%; the fill has to lie between
   `fill-min-percent` (0) and `fill-max-percent` (100). With `combination` OR (the default) at least one of
   the shulker items has to be in it, with AND every one of them. With `shulker-items` empty every item
   counts, and every shulker box in the fill range is marked, an empty one too when the minimum is 0.
   With `shulker-enchantments` only the stacks that have them count, towards the fill and as shulker
   items (`shulker-enchantment-combination` OR: one of them, AND: every one; books by what they store);
-  with `shulker-items` empty the box then has to hold at least one such stack.
+  with `shulker-items` empty the box then has to hold at least one such stack. `invert-filter` (off)
+  turns it round: every stack but those fitting `shulker-items` and `shulker-enchantments` counts towards
+  the fill, and the fill range alone decides (`combination` is not used).
 - **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
   `shulker-color` for shulker boxes.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
