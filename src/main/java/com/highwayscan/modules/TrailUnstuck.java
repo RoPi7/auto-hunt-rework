@@ -3,7 +3,6 @@ package com.highwayscan.modules;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.utils.ChatLog;
-import com.highwayscan.utils.Obstacles;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
@@ -35,7 +34,8 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  * from its tick and its takeoff; everything it keeps between ticks is here.
  *
  * The pieces, in the order the follower's tick meets them:
- *  - the wall turn: a glide that hits a wall turns away from it on the clearest heading;
+ *  - the wall turn: a glide that has hit a wall (the damage taken) glides on at the furthest pocket of
+ *    open air it has a clear line to;
  *  - the hardstuck logoff: too little ground covered in a five or ten minute window logs off;
  *  - the gap crawl: an account lying in a crack too low to stand up in crawls towards the most room;
  *  - the segment-failure watch: Baritone failing to plan the flight for long enough walks the account
@@ -2081,10 +2081,29 @@ final class TrailUnstuck {
     private volatile String pendingHurtType = null;
     private int wallTurnTicksLeft = 0;
     private float wallTurnYaw = 0;
+    //the open air the turn glides at; null when there was none and it turns back the way it came
+    private Vec3d wallTurnTarget = null;
     private int lastWallHitTick = -1000;
 
-    private static final double WALL_ESCAPE_RANGE = 24;
+    //The way out, found as the lava escape finds one: a sweep of points every WALL_ESCAPE_STEP blocks
+    //round the account, out to WALL_ESCAPE_RANGE and from WALL_ESCAPE_BELOW under the eyes to
+    //WALL_ESCAPE_ABOVE over them, kept where there is air on all six sides out to
+    //WALL_ESCAPE_OPEN_RADIUS -- a room, not the gap between two blocks -- and at least
+    //WALL_ESCAPE_MIN_CLEAR away. The furthest of them first, a steep line counting as shorter (a glide
+    //climbs badly and dives into the floor), and the first with a clear line from the eyes is the one.
+    //The casts are capped.
+    private static final int WALL_ESCAPE_RANGE = 24;
+    private static final int WALL_ESCAPE_STEP = 3;
+    private static final int WALL_ESCAPE_BELOW = 9;
+    private static final int WALL_ESCAPE_ABOVE = 15;
+    private static final int WALL_ESCAPE_OPEN_RADIUS = 2;
     private static final double WALL_ESCAPE_MIN_CLEAR = 8;
+    private static final int WALL_ESCAPE_MAX_CASTS = 64;
+    //the steepest the turn aims, up or down, and the score a degree of it costs in blocks
+    private static final float WALL_ESCAPE_MAX_PITCH = 30;
+    private static final double WALL_ESCAPE_PITCH_COST = 0.15;
+    //that near the pocket the turn is over: it has got there
+    private static final double WALL_ESCAPE_ARRIVED = 3;
     private static final int WINGS_SHUT_TICKS = 40;
     private static final int REEQUIP_AFTER_TICKS = 2;
     private int wingsShutTicksLeft = 0;
@@ -2100,40 +2119,88 @@ final class TrailUnstuck {
         return wallTurnTicksLeft > 0 || wingsShutTicksLeft > 0;
     }
 
-    /** How far the line out along yaw is clear, up to WALL_ESCAPE_RANGE, at eye height and 1.5 above. */
-    private double clearAhead(Vec3d eye, float yaw) {
-        double best = WALL_ESCAPE_RANGE;
-        Vec3d dir = Vec3d.fromPolar(0, yaw);
-        for (double up : new double[]{0, 1.5}) {
-            Vec3d from = eye.add(0, up, 0);
-            BlockHitResult hit = Obstacles.ahead(from, dir, WALL_ESCAPE_RANGE);
-            if (hit != null) best = Math.min(best, from.distanceTo(hit.getPos()));
-        }
-        return best;
+    private record EscapePoint(Vec3d point, double score) {
     }
 
-    /** The clearest of sixteen headings, the way back breaking ties; null when none has WALL_ESCAPE_MIN_CLEAR of air. */
-    private Float pickWallEscapeYaw(float backYaw) {
+    /** The furthest pocket of open air with a clear line to it from the eyes; null when there is none. */
+    private Vec3d pickWallEscapePoint() {
         Vec3d eye = mc.player.getEyePos();
-        Float bestYaw = null;
-        double bestScore = -1;
-        for (int i = 0; i < 16; i++) {
-            float yaw = MathHelper.wrapDegrees(i * 22.5f);
-            double clear = clearAhead(eye, yaw);
-            if (clear < WALL_ESCAPE_MIN_CLEAR) continue;
-            double score = clear - Math.abs(MathHelper.wrapDegrees(yaw - backYaw)) / 180.0 * 4;
-            if (score > bestScore) {
-                bestScore = score;
-                bestYaw = yaw;
+        BlockPos at = BlockPos.ofFloored(eye);
+        List<EscapePoint> found = new ArrayList<>();
+
+        for (int dx = -WALL_ESCAPE_RANGE; dx <= WALL_ESCAPE_RANGE; dx += WALL_ESCAPE_STEP) {
+            for (int dz = -WALL_ESCAPE_RANGE; dz <= WALL_ESCAPE_RANGE; dz += WALL_ESCAPE_STEP) {
+                int x = at.getX() + dx;
+                int z = at.getZ() + dz;
+                //an unloaded chunk reads as air, and air that isn't there is rock
+                if (!mc.world.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) continue;
+
+                for (int dy = -WALL_ESCAPE_BELOW; dy <= WALL_ESCAPE_ABOVE; dy += WALL_ESCAPE_STEP) {
+                    BlockPos pos = new BlockPos(x, at.getY() + dy, z);
+                    Vec3d point = Vec3d.ofCenter(pos);
+                    double distance = eye.distanceTo(point);
+                    if (distance < WALL_ESCAPE_MIN_CLEAR || distance > WALL_ESCAPE_RANGE) continue;
+                    if (!openAir(pos)) continue;
+
+                    double pitch = Math.abs(Math.toDegrees(Math.atan2(point.y - eye.y, Math.hypot(point.x - eye.x, point.z - eye.z))));
+                    found.add(new EscapePoint(point, distance - pitch * WALL_ESCAPE_PITCH_COST));
+                }
             }
         }
-        return bestYaw;
+
+        found.sort(Comparator.comparingDouble(EscapePoint::score).reversed());
+
+        int casts = 0;
+        for (EscapePoint candidate : found) {
+            if (++casts > WALL_ESCAPE_MAX_CASTS) return null;
+            if (clearLine(eye, candidate.point())) return candidate.point();
+        }
+        return null;
+    }
+
+    //air on all six sides out to WALL_ESCAPE_OPEN_RADIUS: the arms of a cross, as the lava escape asks it
+    private boolean openAir(BlockPos pos) {
+        if (!passable(pos)) return false;
+        for (Direction direction : Direction.values()) {
+            for (int i = 1; i <= WALL_ESCAPE_OPEN_RADIUS; i++) {
+                if (!passable(pos.offset(direction, i))) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean passable(BlockPos pos) {
+        BlockState state = mc.world.getBlockState(pos);
+        return state.getCollisionShape(mc.world, pos).isEmpty() && state.getFluidState().isEmpty();
+    }
+
+    //nothing solid and no fluid on the line: a glide ends in water and burns in lava
+    private boolean clearLine(Vec3d from, Vec3d to) {
+        return mc.world.raycast(new RaycastContext(from, to, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.ANY, mc.player))
+            .getType() == HitResult.Type.MISS;
+    }
+
+    //the yaw and pitch the turn holds: at the pocket, the pitch kept within WALL_ESCAPE_MAX_PITCH; back
+    //the way it came, level
+    private void aimWallTurn() {
+        if (wallTurnTarget == null) {
+            mc.player.setYaw(wallTurnYaw);
+            if (mc.player.getPitch() > -5) mc.player.setPitch(-5);
+            return;
+        }
+
+        Vec3d to = wallTurnTarget.subtract(mc.player.getEyePos());
+        wallTurnYaw = (float) MathHelper.wrapDegrees(Math.toDegrees(Math.atan2(to.z, to.x)) - 90);
+        float pitch = (float) -Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z)));
+        mc.player.setYaw(wallTurnYaw);
+        mc.player.setPitch(MathHelper.clamp(pitch, -WALL_ESCAPE_MAX_PITCH, WALL_ESCAPE_MAX_PITCH));
     }
 
     /**
-     * Every tick, ahead of everything: a wall hit while gliding turns the account away on the clearest
-     * heading for wall-turn-seconds, level; walled in, the elytra comes off for a moment to kill the
-     * boost. True while the turn has the account.
+     * Every tick, ahead of everything: a wall hit while gliding -- the damage taken, not the wall seen
+     * coming, which auto-timer only slows down for -- glides the account at the furthest pocket of open
+     * air it has a clear line to, for wall-turn-seconds or until it gets there; with none, the elytra
+     * comes off for a moment to kill the boost. True while the turn has the account.
      */
     boolean tickWallTurn() {
         String type = pendingHurtType;
@@ -2168,9 +2235,12 @@ final class TrailUnstuck {
         }
 
         wallTurnTicksLeft--;
-        mc.player.setYaw(wallTurnYaw);
-        if (mc.player.getPitch() > -5) mc.player.setPitch(-5);
+        aimWallTurn();
 
+        if (wallTurnTarget != null && mc.player.getEyePos().distanceTo(wallTurnTarget) < WALL_ESCAPE_ARRIVED) {
+            endWallTurn("reached the open air");
+            return false;
+        }
         if (wallTurnTicksLeft == 0) {
             endWallTurn("turned away");
             return false;
@@ -2189,6 +2259,7 @@ final class TrailUnstuck {
         wallTurnTicksLeft = 0;
         wingsShutTicksLeft = 0;
         reequipElytraInTicks = -1;
+        wallTurnTarget = null;
         f.elytraGoal = null;
         f.intervalCounter = f.scanInterval.get();
         f.lastJumpAt = Integer.MIN_VALUE / 2;
@@ -2211,7 +2282,7 @@ final class TrailUnstuck {
         Pathing.cancel();
         TrailFollower.setPressed(mc.options.jumpKey, false);
 
-        Float escape = pickWallEscapeYaw(backYaw);
+        Vec3d escape = pickWallEscapePoint();
         if (escape == null) {
             int slot = freeMainSlot();
             if (slot >= 0 && mc.player.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA)) {
@@ -2224,18 +2295,21 @@ final class TrailUnstuck {
                 HighwayScanAddon.LOG.info("TrailFollower: wall hit ({}) at {}, walled in: elytra parked in slot {} to cancel the boost", type, mc.player.getBlockPos().toShortString(), slot);
                 return;
             }
-            escape = backYaw;
         }
 
-        wallTurnYaw = escape;
+        //at the pocket; with none and nowhere to park the elytra, back the way it came, the one way known to be air
+        wallTurnTarget = escape;
+        wallTurnYaw = backYaw;
         wallTurnTicksLeft = Math.max(1, (int) Math.round(f.wallTurnSeconds.get() * 20));
-        mc.player.setYaw(wallTurnYaw);
-        mc.player.setPitch(-5);
+        aimWallTurn();
 
+        String where = escape == null
+            ? "no open air in reach -- gliding back the way it came on yaw " + Math.round(wallTurnYaw)
+            : "gliding at open air " + BlockPos.ofFloored(escape).toShortString() + " (" + Math.round(mc.player.getEyePos().distanceTo(escape))
+                + " blocks, yaw " + Math.round(wallTurnYaw) + ", pitch " + Math.round(mc.player.getPitch()) + ")";
         chat.important("[TrailFollower] hit a wall in the air (" + type + ") at " + mc.player.getBlockPos().toShortString()
-            + " -- gliding away on yaw " + Math.round(wallTurnYaw) + " (" + Math.round(clearAhead(mc.player.getEyePos(), wallTurnYaw)) + " blocks clear)"
-            + (again ? ", the second wall within 10 s" : ""));
-        HighwayScanAddon.LOG.info("TrailFollower: wall hit ({}) at {}, gliding away on yaw {}{}", type, mc.player.getBlockPos().toShortString(), Math.round(wallTurnYaw), again ? ", second within 10 s" : "");
+            + " -- " + where + (again ? ", the second wall within 10 s" : ""));
+        HighwayScanAddon.LOG.info("TrailFollower: wall hit ({}) at {}, {}{}", type, mc.player.getBlockPos().toShortString(), where, again ? ", second within 10 s" : "");
     }
 
     private int freeMainSlot() {

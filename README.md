@@ -207,8 +207,14 @@ decides; in between it flies.
   digs down, then digs towards the goal (`escape-dig-seconds`) until it is `escape-distance` out.
   Baritone failing to plan the nether flight for `segment-fail-walk-seconds` walks it somewhere else to
   ask again, a crack too low to stand up in is crawled out of, soul sand is mined on a walk
-  (`dig-soul-sand-while-walking`, off), and a glide that hits a wall turns away on the clearest
-  heading for `wall-turn-seconds` (0.5) before the flight is asked for again. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
+  (`dig-soul-sand-while-walking`, off), and a glide that hits a wall -- once the damage is taken;
+  `auto-timer` only slows down for a wall ahead -- glides at open air for `wall-turn-seconds` (0.5),
+  or until it gets there, before the flight is asked for again. The open air is found as the lava
+  escape finds it: points every 3 blocks within 24 (9 under the eyes to 15 over them) with air on
+  all six sides two blocks out, the furthest first (a steep line counts as shorter, the aim is held
+  within 30 degrees up or down), the first with a line clear of blocks and fluids. With none, the
+  elytra comes off for two seconds to kill the boost; with nowhere to put it, the glide turns back
+  the way it came. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
   has moved on to -- Baritone's way round something leading back along the line, the goal going back
   with the account -- is held and flown to (status Backtracking) instead of moving on; got no nearer
   to in `backtrack-timeout-seconds`, one `midair-stuck-blocks` further along the line is, once. If all of that still covers less than the `hardstuck-guard`'s distances in

@@ -994,7 +994,7 @@ public class TrailFollower extends Module {
 
     public final Setting<Double> wallTurnSeconds = sgStuck.add(new DoubleSetting.Builder()
         .name("wall-turn-seconds")
-        .description("How long a glide that has hit a wall holds the clearest heading away from it, level, before Baritone's flight is asked for again from there. Walled in, the elytra comes off for two seconds instead.")
+        .description("How long a glide that has hit a wall (the damage taken) aims at the furthest pocket of open air it has a clear line to, within 24 blocks, before Baritone's flight is asked for again from there; it ends sooner on getting there. With no open air in reach, the elytra comes off for two seconds instead.")
         .defaultValue(0.5)
         .min(0.05)
         .sliderMax(3)
