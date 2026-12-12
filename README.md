@@ -756,6 +756,10 @@ trail-follower's.
 - Stacks move one shift-click at a time, `delay` (20 ms) plus up to `random-delay` (50 ms) apart, as
   inventory-tweaks' steal does, but on the client thread. A stack that does not fit stays where it is. The
   move stops when the container closes.
+- `max-take` (36) caps the shulker boxes: Take moves only as many as the player's inventory is short of
+  that many. The inventory is counted once when the take starts, every shulker box in it, marked or not;
+  after that the boxes moved are counted, as the inventory itself catches up with the clicks only later.
+  Marked single items are still taken.
 
 ### Chunk data files
 

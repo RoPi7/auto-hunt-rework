@@ -245,11 +245,23 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
+    private final Setting<Integer> maxTake = sgMove.add(new IntSetting.Builder()
+        .name("max-take")
+        .description("Take moves no more shulker boxes once the player's inventory holds this many, counting every shulker box in it.")
+        .defaultValue(36)
+        .min(0)
+        .sliderMax(36)
+        .build()
+    );
+
     //the move under way: which way, in which screen, the next slot to look at and when
     private Direction moving = null;
     private int movingSync = -1;
     private int cursor = 0;
     private long nextAt = 0;
+    //the shulker boxes Take may still move: max-take less those the player's inventory held when it started,
+    //counted down per click, as the inventory itself lags behind the clicks
+    private int shulkersLeft = 0;
     //the container the auto-take ran for, so a resync of its contents does not start it again
     private int autoTakenSync = -1;
 
@@ -376,6 +388,7 @@ public class AdvancedStealer extends Module {
         movingSync = handler.syncId;
         cursor = 0;
         nextAt = System.currentTimeMillis() + wait;
+        shulkersLeft = maxTake.get() - shulkersHeld();
     }
 
     @EventHandler
@@ -406,6 +419,7 @@ public class AdvancedStealer extends Module {
                 moving = null;
                 break;
             }
+            if (Utils.isShulker(slot.getStack().getItem())) shulkersLeft -= slot.getStack().getCount();
             InvUtils.shiftClick().slotId(slot.id);
             cursor = slot.id + 1;
             nextAt += sleep();
@@ -419,9 +433,22 @@ public class AdvancedStealer extends Module {
             Slot slot = handler.slots.get(i);
             boolean playerSide = slot.inventory instanceof PlayerInventory;
             if (playerSide != (moving == Direction.PUT)) continue;
-            if (slot.hasStack() && marked(slot.getStack())) return slot;
+            if (!slot.hasStack() || !marked(slot.getStack())) continue;
+            if (moving == Direction.TAKE && Utils.isShulker(slot.getStack().getItem()) && shulkersLeft <= 0) continue;
+            return slot;
         }
         return null;
+    }
+
+    //the shulker boxes in the player's inventory, hotbar, armour and offhand slots included
+    private int shulkersHeld() {
+        PlayerInventory inventory = mc.player.getInventory();
+        int held = 0;
+        for (int i = 0; i < inventory.size(); i++) {
+            ItemStack stack = inventory.getStack(i);
+            if (Utils.isShulker(stack.getItem())) held += stack.getCount();
+        }
+        return held;
     }
 
     private long sleep() {
