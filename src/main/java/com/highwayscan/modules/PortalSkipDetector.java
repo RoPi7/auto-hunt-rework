@@ -3,6 +3,7 @@ package com.highwayscan.modules;
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.pathing.Pathing;
 import com.highwayscan.data.SusLevels;
+import com.highwayscan.utils.ElytraOpen;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.ChunkLoading;
 import com.highwayscan.utils.PersistentState;
@@ -30,7 +31,6 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.NetherPortalBlock;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
@@ -1131,9 +1131,7 @@ public class PortalSkipDetector extends Module {
         if (takeoffStartedAt >= 0) {
             int since = stepTicks - takeoffStartedAt;
             if (since == 2) setPressed(mc.options.jumpKey, false);
-            if (since == 6 && !mc.player.isOnGround()) {
-                mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
-            }
+            if (since == 6 && !mc.player.isOnGround()) ElytraOpen.open(mc.player);
             if (since == 10) flyTo(portalTarget);
 
             if (mc.player.isGliding()) {

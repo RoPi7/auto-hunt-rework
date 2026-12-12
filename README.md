@@ -174,8 +174,10 @@ decides; in between it flies.
   inside it (a logoff with `log-on-investigate-max-range`). Going back sets aside the goals behind
   that spot within `max-investigate-range`, so the trail is not turned for again at once.
 - **Flight**: in the nether Baritone's elytra process flies to the goal and the follower takes off
-  for it -- a jump where three blocks overhead are free, the elytra opened level on the way down;
-  elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
+  for it -- a jump where three blocks overhead are free, the elytra opened level on the way down
+  (started on the client as well as asked of the server, as vanilla does, so it is asked only once:
+  the server shuts an elytra that is asked for again while it glides; the portal errand's takeoff
+  and the lava escape open it the same way); elsewhere `addon-elytra-fly` in Pitch40 with the yaw turned at the goal. Both burn rockets: a stack
   goes into an empty hotbar slot when there is none in the hotbar. A flight Baritone could not plan
   ("Failed to compute path to destination", "...next segment", "Failed to recompute segment") leaves
   its elytra process on -- idle with no line, circling the end of the part it has -- so in the air

@@ -29,7 +29,6 @@ import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -1303,9 +1302,8 @@ public final class LavaEscape {
             //surfacing to wait for first.
             setPressed(mc.options.jumpKey, true);
 
-            if(!mc.player.isOnGround() && phaseTicks % 2 == 0){
-                mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
-            }
+            //started here as well as asked for, so it is asked once and not again while the server already glides
+            if(!mc.player.isOnGround() && phaseTicks % 2 == 0) ElytraOpen.open(mc.player);
 
             return;
         }

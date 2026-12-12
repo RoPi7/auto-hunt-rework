@@ -6,6 +6,7 @@ import com.highwayscan.data.SkipRoute;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
 import com.highwayscan.pathing.Pathing;
+import com.highwayscan.utils.ElytraOpen;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
 import com.highwayscan.utils.LavaEscape;
@@ -48,7 +49,6 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.network.packet.s2c.play.EntityDamageS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
@@ -3361,7 +3361,8 @@ public class TrailFollower extends Module {
 
         lastOpenAt = tickCounter;
         mc.player.setPitch(0);
-        mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
+        //started here as well as asked for: a packet alone, sent again while the server already glides, shuts the elytra
+        ElytraOpen.open(mc.player);
     }
 
     private boolean wearingElytra() {
