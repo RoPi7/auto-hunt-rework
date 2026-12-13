@@ -74,7 +74,7 @@ public class AddonElytraFly extends Module {
 
     public final Setting<Heading> travelDir = sgGeneral.add(new EnumSetting.Builder<Heading>()
         .name("travel-dir")
-        .description("The heading the bounce flies and the recoveries face. Set when the module turns on -- by hand, to the account's yaw snapped to the nearest of the eight headings; by HighwayScan, to HighwayScan's travel-dir.")
+        .description("The heading the bounce flies and the recoveries face. Set when the module turns on -- by hand, to the account's yaw snapped to the nearest of the eight headings; by HighwayScan, to HighwayScan's travel-dir. A rejoin keeps it.")
         .defaultValue(Heading.SouthEast)
         .build()
     );
@@ -401,8 +401,26 @@ public class AddonElytraFly extends Module {
     //the heading HighwayScan hands over in flyAlong(), picked up by the onActivate that follows
     private Heading inheritedTravelDir = null;
 
+    //whether the start under way is a switch-on (by hand or by another module), which takes the heading
+    //from the account's yaw; Meteor's replay of onActivate at a world join is not one -- the account
+    //faces north until the server turns it, and through the login queue that is its waiting room's
+    //north -- so a join keeps the travel-dir it was flying when it left
+    private boolean switchingOn = false;
+    private boolean headingFromYaw = false;
+
+    @Override
+    public void toggle() {
+        switchingOn = true;
+        try {
+            super.toggle();
+        } finally {
+            switchingOn = false;
+        }
+    }
+
     @Override
     public void onActivate() {
+        headingFromYaw = switchingOn;
         if (!Pathing.require(this, chat)) return;
 
         started = false;
@@ -428,9 +446,10 @@ public class AddonElytraFly extends Module {
         } else if (hunt != null && hunt.isActive()) {
             //a world join replays onActivate: while HighwayScan runs, the road's heading is the one
             travelDir.set(hunt.heading());
-        } else if (mc.player != null) {
+        } else if (headingFromYaw && mc.player != null) {
             travelDir.set(Heading.nearest(mc.player.getYaw()));
         }
+        headingFromYaw = false;
 
         chat.debug("[ElytraFly] " + flown + ", travel direction " + travelDir.get());
 
