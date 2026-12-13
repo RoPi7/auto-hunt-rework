@@ -733,8 +733,8 @@ trail-follower's.
 - **Item marks**: with `single-items` (Items group, on) an item is marked when it is on `items` and has
   the `enchantments`: with `enchantment-combination` OR (the default) one of them, with AND every one;
   enchanted books count by the enchantments they store. Either list left empty is left out (`items`
-  empty: any item with the enchantments); with both empty no item is marked. Off, only shulker boxes
-  are marked.
+  empty: any item with the enchantments); with both empty no item is marked. `1.19-items` (off) adds
+  every item that came after 1.12.2 to `items` (the name is older than the cutoff). Off, only shulker boxes are marked.
 - **Shulker marks**: a shulker box is marked by what it holds (Shulkers group, `shulkers` on). The stacks of `shulker-items` count together towards its fill, each as its share
   of a full stack, a full stack in each of its 27 slots being 100%; the fill has to lie between
   `fill-min-percent` (0) and `fill-max-percent` (100). With `combination` OR (the default) at least one of
@@ -742,11 +742,21 @@ trail-follower's.
   counts, and every shulker box in the fill range is marked, an empty one too when the minimum is 0.
   With `shulker-enchantments` only the stacks that have them count, towards the fill and as shulker
   items (`shulker-enchantment-combination` OR: one of them, AND: every one; books by what they store);
-  with `shulker-items` empty the box then has to hold at least one such stack. `invert-filter` (off)
-  marks the boxes short of the shulker items instead: the fill of the stacks fitting `shulker-items` and
-  `shulker-enchantments` alone decides, and a box holding none of them is marked when the minimum is 0
-  (`combination` is not used); the rest of what a box holds does not matter. With `shulker-items` totems,
-  fill 0 to 60 and `invert-filter` on, every box at most 60% full of totems is marked.
+  with `shulker-items` empty the box then has to hold at least one such stack.
+  `shulker-1.19-items` (off) adds every item that came after 1.12.2 to `shulker-items` (with AND, every one of
+  them then has to be in the box). `same-item` (off) also wants one item of those counting towards the
+  fill to fill `same-item-percent` (50) of the box on its own, measured as the fill is. `invert-filter`
+  (off) comes last and turns the verdict of all of that round: every shulker box the rest would mark is
+  left unmarked, and every other one is marked. With `shulker-items` totems, fill 60 to 100 and
+  `invert-filter` on, every box less than 60% full of totems is marked, one without totems included.
+- **Items after 1.12.2**: a list kept in the addon (816 items), checked against 1.21.11's items --
+  1.13's ocean items, stripped logs and wood blocks; 1.14's village blocks, new slabs, stairs and walls,
+  signs and dyes; 1.15's bees; 1.16's nether woods, blackstone and netherite; 1.17's copper, amethyst,
+  deepslate, candles and cave plants; the Wild Update's mangroves, mud, sculk and frogs; 1.20's cherry,
+  bamboo, hanging signs, sherds, trims and sniffer; the trial chambers and tuff of 1.20.5 and 1.21; the
+  pale garden, resin and coloured bundles of 1.21.2 and 1.21.4; the plants, harnesses, shelves and
+  copper gear of 1.21.5 to 1.21.9; 1.21.11's spears and nautilus armour; the spawn eggs of the mobs
+  those versions brought. Items 1.13 only renamed (dyes, fish, skulls, the dirt path) are not on it.
 - **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
   `shulker-color` for shulker boxes.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
