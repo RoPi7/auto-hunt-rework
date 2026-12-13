@@ -205,7 +205,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Boolean> middleClick = sgMove.add(new BoolSetting.Builder()
         .name("middle-click")
-        .description("A middle click in the container takes the marked stacks, as Take does. Over a shulker box or ender chest it is left to better-tooltips when that opens contents with it.")
+        .description("A middle click in the container takes the marked stacks, as Take does; with shift held it puts them, as Put does. Over a shulker box or ender chest it is left to better-tooltips when that opens contents with it.")
         .defaultValue(true)
         .build()
     );

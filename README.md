@@ -750,8 +750,8 @@ trail-follower's.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
   (on) puts Take and Put above the container's top right corner, clear of inventory-tweaks' Steal and Dump.
   Take moves the marked stacks out of the container into the player's inventory, Put the marked stacks of
-  the player's inventory into the container. `middle-click` (on) takes, as Take does; over a shulker box
-  or ender chest the click is left to `better-tooltips` when that opens contents with it. `auto-take`
+  the player's inventory into the container. `middle-click` (on) takes, as Take does, and with shift held
+  puts, as Put does; over a shulker box or ender chest the click is left to `better-tooltips` when that opens contents with it. `auto-take`
   (off) takes on its own `auto-take-delay` (250 ms) after the container opened, once per container.
 - Stacks move one shift-click at a time, `delay` (20 ms) plus up to `random-delay` (50 ms) apart, as
   inventory-tweaks' steal does, but on the client thread. A stack that does not fit stays where it is. The

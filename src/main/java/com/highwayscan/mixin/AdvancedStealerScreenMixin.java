@@ -26,7 +26,7 @@ import static org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE;
 /**
  * advanced-stealer in the inventory screens: the marked slots coloured, the Take and Put buttons above
  * the container's top right corner (inventory-tweaks' Steal and Dump sit at its top left), and the
- * middle click that takes.
+ * middle click that takes (puts with shift held).
  */
 @Mixin(HandledScreen.class)
 public abstract class AdvancedStealerScreenMixin<T extends ScreenHandler> extends Screen {
@@ -70,7 +70,9 @@ public abstract class AdvancedStealerScreenMixin<T extends ScreenHandler> extend
         boolean container = hovered.contains(DataComponentTypes.CONTAINER) || hovered.isOf(Items.ENDER_CHEST);
         if (container && Modules.get().get(BetterTooltips.class).shouldOpenContents(click)) return;
 
-        stealer.take(getScreenHandler());
+        //with shift held it puts instead, as Put does
+        if (click.hasShift()) stealer.put(getScreenHandler());
+        else stealer.take(getScreenHandler());
         cir.setReturnValue(true);
     }
 
