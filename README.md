@@ -743,8 +743,10 @@ trail-follower's.
   With `shulker-enchantments` only the stacks that have them count, towards the fill and as shulker
   items (`shulker-enchantment-combination` OR: one of them, AND: every one; books by what they store);
   with `shulker-items` empty the box then has to hold at least one such stack. `invert-filter` (off)
-  turns it round: every stack but those fitting `shulker-items` and `shulker-enchantments` counts towards
-  the fill, and the fill range alone decides (`combination` is not used).
+  marks the boxes short of the shulker items instead: the fill of the stacks fitting `shulker-items` and
+  `shulker-enchantments` alone decides, and a box holding none of them is marked when the minimum is 0
+  (`combination` is not used); the rest of what a box holds does not matter. With `shulker-items` totems,
+  fill 0 to 60 and `invert-filter` on, every box at most 60% full of totems is marked.
 - **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
   `shulker-color` for shulker boxes.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`

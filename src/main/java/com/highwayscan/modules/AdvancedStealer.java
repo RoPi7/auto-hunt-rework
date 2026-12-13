@@ -143,7 +143,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Boolean> invertFilter = sgShulkers.add(new BoolSetting.Builder()
         .name("invert-filter")
-        .description("Every stack but those fitting the shulker items and shulker enchantments counts towards the fill; the fill range alone then decides.")
+        .description("Marks the shulker boxes short of the shulker items: the fill range alone decides, and a box need not hold any of them. The rest of what it holds does not matter. With fill 0 to 60: every box at most 60% full of them, one with none of them included.")
         .defaultValue(false)
         .visible(shulkers::get)
         .build()
@@ -338,7 +338,7 @@ public class AdvancedStealer extends Module {
             for (ItemStack inside : contents.iterateNonEmpty()) {
                 boolean fits = (wanted.isEmpty() || wanted.contains(inside.getItem()))
                     && enchanted(inside, wantedEnchantments, shulkerEnchantmentCombination.get());
-                if (fits == invertFilter.get()) continue;
+                if (!fits) continue;
                 present.add(inside.getItem());
                 fullStacks += (double) inside.getCount() / inside.getMaxCount();
             }
@@ -346,6 +346,7 @@ public class AdvancedStealer extends Module {
 
         double percent = fullStacks * 100 / SHULKER_SLOTS;
         if (percent < fillMinPercent.get() || percent > fillMaxPercent.get()) return false;
+        //inverted: the shulker items need not be in it at all -- a box short of them is what is wanted
         if (invertFilter.get()) return true;
         //no filter at all: the fill alone; enchantments alone: at least one stack that has them
         if (wanted.isEmpty()) return wantedEnchantments.isEmpty() || !present.isEmpty();
