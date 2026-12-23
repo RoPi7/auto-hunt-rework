@@ -47,14 +47,14 @@ import java.util.concurrent.ThreadLocalRandom;
  * the player's inventory (the Put button). The moving is inventory-tweaks' steal and dump, done on the
  * client thread one shift-click at a time with the same delays, and only for marked stacks.
  *
- * An item (with single-items on) is marked when it is on the items list and has the enchantments (with OR one of them, with
- * AND all; enchanted books count by what they store); an empty list leaves that part out, and with both
- * empty no item is marked. A shulker box is marked by what it holds: the stacks
- * of the shulker items (every item when that list is empty) fill it to between fill-min-percent and
- * fill-max-percent, counted together, each stack as its share of a full stack; with OR at least one of
- * them is in it, with AND every one of them. With shulker enchantments only the stacks that have them
- * (any or all) count at all. same-item wants one of the counted items alone to fill
- * same-item-percent of the box. invert-filter, last, marks the boxes all that does not mark. The 1.19-items switches add every item that came after 1.12.2 to the lists.
+ * One filter serves both kinds: the items list (with 1.19-items, every item that came after 1.12.2 is
+ * on it too) and the enchantments (with OR one of them, with AND all; enchanted books count by what
+ * they store); an empty list leaves that part out. With single-items on, an item that fits it is
+ * marked; with both lists empty none is. With shulkers on, a shulker box is marked by the stacks in it
+ * that fit: they fill it to between fill-min-percent and fill-max-percent, counted together, each stack
+ * as its share of a full stack; with same-item one of the items fills same-item-percent on its own;
+ * with OR at least one of the listed items is in it, with AND every one of them. invert-filter, last,
+ * marks the boxes all that does not mark. None of these shulker settings touch single items.
  */
 public class AdvancedStealer extends Module {
     public enum Combination { AND, OR }
@@ -81,15 +81,23 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Boolean> singleItems = sgItems.add(new BoolSetting.Builder()
         .name("single-items")
-        .description("Marks single items (anything but shulker boxes) by the items and enchantments lists. Off: only shulker boxes are marked.")
+        .description("Marks single items (anything but shulker boxes) that fit the filter below.")
+        .defaultValue(true)
+        .build()
+    );
+
+    //declared here as the filter's visibility goes by it too; it is shown in the Shulkers group
+    private final Setting<Boolean> shulkers = sgShulkers.add(new BoolSetting.Builder()
+        .name("shulkers")
+        .description("Marks shulker boxes by the stacks in them that fit the filter of the Items group. The settings of this group apply to shulker boxes only.")
         .defaultValue(true)
         .build()
     );
 
     private final Setting<List<Item>> items = sgItems.add(new ItemListSetting.Builder()
         .name("items")
-        .description("Items that are marked. Empty: any item with the enchantments. Shulker boxes are marked by the Shulkers group instead.")
-        .visible(singleItems::get)
+        .description("The items looked for, as single items and in shulker boxes. Empty: any item with the enchantments; with no enchantments either, no single item is marked and everything in a shulker box counts.")
+        .visible(() -> singleItems.get() || shulkers.get())
         .build()
     );
 
@@ -97,36 +105,29 @@ public class AdvancedStealer extends Module {
         .name("1.19-items")
         .description("Adds every item that came after 1.12.2 (1.13 and later) to the items list.")
         .defaultValue(false)
-        .visible(singleItems::get)
+        .visible(() -> singleItems.get() || shulkers.get())
         .build()
     );
 
     private final Setting<Set<RegistryKey<Enchantment>>> enchantments = sgItems.add(new EnchantmentListSetting.Builder()
         .name("enchantments")
-        .description("Enchantments an item has to have to be marked, on top of being on the items list. Enchanted books count by what they store. Empty: no enchantment needed.")
+        .description("Enchantments an item has to have, on top of being on the items list, as a single item and in shulker boxes. Enchanted books count by what they store. Empty: no enchantment needed.")
         .defaultValue()
-        .visible(singleItems::get)
+        .visible(() -> singleItems.get() || shulkers.get())
         .build()
     );
 
     private final Setting<Combination> enchantmentCombination = sgItems.add(new EnumSetting.Builder<Combination>()
         .name("enchantment-combination")
-        .description("OR: an item with any of the enchantments is marked. AND: it has to have every one of them.")
+        .description("OR: an item with any of the enchantments fits. AND: it has to have every one of them.")
         .defaultValue(Combination.OR)
-        .visible(singleItems::get)
-        .build()
-    );
-
-    private final Setting<Boolean> shulkers = sgShulkers.add(new BoolSetting.Builder()
-        .name("shulkers")
-        .description("Marks shulker boxes by what they hold.")
-        .defaultValue(true)
+        .visible(() -> singleItems.get() || shulkers.get())
         .build()
     );
 
     private final Setting<Integer> fillMinPercent = sgShulkers.add(new IntSetting.Builder()
         .name("fill-min-percent")
-        .description("How full of the shulker items a shulker box has to be at least, a full stack in each of its 27 slots being 100.")
+        .description("How full of the items that fit the filter a shulker box has to be at least, a full stack in each of its 27 slots being 100.")
         .defaultValue(0)
         .range(0, 100)
         .sliderRange(0, 100)
@@ -136,7 +137,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Integer> fillMaxPercent = sgShulkers.add(new IntSetting.Builder()
         .name("fill-max-percent")
-        .description("How full of the shulker items a shulker box may be at most.")
+        .description("How full of the items that fit the filter a shulker box may be at most.")
         .defaultValue(100)
         .range(0, 100)
         .sliderRange(0, 100)
@@ -162,24 +163,9 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
-    private final Setting<List<Item>> shulkerItems = sgShulkers.add(new ItemListSetting.Builder()
-        .name("shulker-items")
-        .description("The items a shulker box is looked at for. They count together towards the fill. Empty: every item counts, and any shulker box in the fill range is marked.")
-        .visible(shulkers::get)
-        .build()
-    );
-
-    private final Setting<Boolean> shulkerNewItems = sgShulkers.add(new BoolSetting.Builder()
-        .name("shulker-1.19-items")
-        .description("Adds every item that came after 1.12.2 (1.13 and later) to the shulker items list.")
-        .defaultValue(false)
-        .visible(shulkers::get)
-        .build()
-    );
-
     private final Setting<Boolean> invertFilter = sgShulkers.add(new BoolSetting.Builder()
         .name("invert-filter")
-        .description("Turns the shulker filter round at the very end: the shulker boxes the other shulker settings would mark are not marked, and every other one is. With fill 60 to 100: every box less than 60% full of the shulker items, one with none of them included.")
+        .description("Turns the shulker filter round at the very end: the shulker boxes the other shulker settings would mark are not marked, and every other one is. With fill 60 to 100: every box less than 60% full of the items, one with none of them included.")
         .defaultValue(false)
         .visible(shulkers::get)
         .build()
@@ -187,23 +173,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Combination> combination = sgShulkers.add(new EnumSetting.Builder<Combination>()
         .name("combination")
-        .description("OR: a shulker box holding any of the shulker items is marked. AND: it has to hold every one of them.")
-        .defaultValue(Combination.OR)
-        .visible(shulkers::get)
-        .build()
-    );
-
-    private final Setting<Set<RegistryKey<Enchantment>>> shulkerEnchantments = sgShulkers.add(new EnchantmentListSetting.Builder()
-        .name("shulker-enchantments")
-        .description("Enchantments a stack in a shulker box has to have to count towards its fill and the shulker items. Enchanted books count by what they store. Empty: no enchantment needed.")
-        .defaultValue()
-        .visible(shulkers::get)
-        .build()
-    );
-
-    private final Setting<Combination> shulkerEnchantmentCombination = sgShulkers.add(new EnumSetting.Builder<Combination>()
-        .name("shulker-enchantment-combination")
-        .description("OR: a stack with any of the shulker enchantments counts. AND: it has to have every one of them.")
+        .description("OR: a shulker box holding any of the listed items is marked. AND: it has to hold every one of them.")
         .defaultValue(Combination.OR)
         .visible(shulkers::get)
         .build()
@@ -283,7 +253,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Integer> maxTake = sgMove.add(new IntSetting.Builder()
         .name("max-take")
-        .description("Take moves no more shulker boxes once the player's inventory holds this many, counting every shulker box in it.")
+        .description("Take stops once the player's inventory holds this many shulker boxes and marked stacks of single items together. Every shulker box counts, marked or not; a stack of items counts as one. What single-items or shulkers leaves out does not count.")
         .defaultValue(36)
         .min(0)
         .sliderMax(36)
@@ -295,9 +265,9 @@ public class AdvancedStealer extends Module {
     private int movingSync = -1;
     private int cursor = 0;
     private long nextAt = 0;
-    //the shulker boxes Take may still move: max-take less those the player's inventory held when it started,
-    //counted down per click, as the inventory itself lags behind the clicks
-    private int shulkersLeft = 0;
+    //what Take may still move: max-take less what the player's inventory held when it started, counted
+    //down per click, as the inventory itself lags behind the clicks
+    private int takesLeft = 0;
     //the container the auto-take ran for, so a resync of its contents does not start it again
     private int autoTakenSync = -1;
 
@@ -337,22 +307,26 @@ public class AdvancedStealer extends Module {
 
     private boolean itemMarked(ItemStack stack) {
         if (!singleItems.get()) return false;
-        List<Item> wantedItems = items.get();
-        boolean withNew = newItems.get();
-        Set<RegistryKey<Enchantment>> wantedEnchantments = enchantments.get();
-        boolean noItems = wantedItems.isEmpty() && !withNew;
-        if (noItems && wantedEnchantments.isEmpty()) return false;
-        if (!noItems && !listed(wantedItems, withNew, stack.getItem())) return false;
-        return enchanted(stack, wantedEnchantments, enchantmentCombination.get());
+        //no filter at all marks nothing, rather than every item there is
+        if (anyItem() && enchantments.get().isEmpty()) return false;
+        return fits(stack);
     }
 
-    //whether an item is on a list, or among the items that came after 1.12.2 when those are added to it
-    private static boolean listed(List<Item> list, boolean withNew, Item item) {
-        return list.contains(item) || withNew && NewItems.get().contains(item);
+    //whether no item is listed, which leaves the items part of the filter out
+    private boolean anyItem() {
+        return items.get().isEmpty() && !newItems.get();
+    }
+
+    //the filter single items and the stacks in shulker boxes share: the items list and the enchantments
+    private boolean fits(ItemStack stack) {
+        Item item = stack.getItem();
+        boolean listed = anyItem() || items.get().contains(item) || newItems.get() && NewItems.get().contains(item);
+        return listed && enchanted(stack);
     }
 
     //whether a stack has the enchantments, any or all of them; none wanted is always true
-    private static boolean enchanted(ItemStack stack, Set<RegistryKey<Enchantment>> wantedEnchantments, Combination combination) {
+    private boolean enchanted(ItemStack stack) {
+        Set<RegistryKey<Enchantment>> wantedEnchantments = enchantments.get();
         if (wantedEnchantments.isEmpty()) return true;
 
         Object2IntMap<RegistryEntry<Enchantment>> has = new Object2IntArrayMap<>();
@@ -366,7 +340,7 @@ public class AdvancedStealer extends Module {
                 }
             }
         }
-        return combination == Combination.AND ? found == wantedEnchantments.size() : found > 0;
+        return enchantmentCombination.get() == Combination.AND ? found == wantedEnchantments.size() : found > 0;
     }
 
     private boolean shulkerMarked(ItemStack stack) {
@@ -375,22 +349,15 @@ public class AdvancedStealer extends Module {
         return shulkerFits(stack) != invertFilter.get();
     }
 
-    //whether a shulker box fits the filters: the fill range, same-item and the shulker items
+    //whether a shulker box fits: the fill range, same-item and the listed items, over the stacks that fit
     private boolean shulkerFits(ItemStack stack) {
-
-        List<Item> wanted = shulkerItems.get();
-        boolean withNew = shulkerNewItems.get();
-        boolean noItems = wanted.isEmpty() && !withNew;
-        Set<RegistryKey<Enchantment>> wantedEnchantments = shulkerEnchantments.get();
         //the fill of each item that counts, in full stacks
         Map<Item, Double> present = new HashMap<>();
         double fullStacks = 0;
         ContainerComponent contents = stack.get(DataComponentTypes.CONTAINER);
         if (contents != null) {
             for (ItemStack inside : contents.iterateNonEmpty()) {
-                boolean fits = (noItems || listed(wanted, withNew, inside.getItem()))
-                    && enchanted(inside, wantedEnchantments, shulkerEnchantmentCombination.get());
-                if (!fits) continue;
+                if (!fits(inside)) continue;
                 double share = (double) inside.getCount() / inside.getMaxCount();
                 present.merge(inside.getItem(), share, Double::sum);
                 fullStacks += share;
@@ -404,9 +371,9 @@ public class AdvancedStealer extends Module {
             if (most * 100 / SHULKER_SLOTS < sameItemPercent.get()) return false;
         }
         //no filter at all: the fill alone; enchantments alone: at least one stack that has them
-        if (noItems) return wantedEnchantments.isEmpty() || !present.isEmpty();
+        if (anyItem()) return enchantments.get().isEmpty() || !present.isEmpty();
         if (combination.get() == Combination.OR) return !present.isEmpty();
-        return present.keySet().containsAll(wanted) && (!withNew || present.keySet().containsAll(NewItems.get()));
+        return present.keySet().containsAll(items.get()) && (!newItems.get() || present.keySet().containsAll(NewItems.get()));
     }
 
     // where it works
@@ -445,7 +412,7 @@ public class AdvancedStealer extends Module {
         movingSync = handler.syncId;
         cursor = 0;
         nextAt = System.currentTimeMillis() + wait;
-        shulkersLeft = maxTake.get() - shulkersHeld();
+        takesLeft = maxTake.get() - held();
     }
 
     @EventHandler
@@ -476,7 +443,7 @@ public class AdvancedStealer extends Module {
                 moving = null;
                 break;
             }
-            if (Utils.isShulker(slot.getStack().getItem())) shulkersLeft -= slot.getStack().getCount();
+            if (moving == Direction.TAKE) takesLeft -= takeCount(slot.getStack());
             InvUtils.shiftClick().slotId(slot.id);
             cursor = slot.id + 1;
             nextAt += sleep();
@@ -486,26 +453,35 @@ public class AdvancedStealer extends Module {
     //the next slot from the cursor on with a marked stack on the side being moved from: Take empties the
     //container's slots, Put the player's
     private Slot nextMarked(ScreenHandler handler) {
+        if (moving == Direction.TAKE && takesLeft <= 0) return null;
         for (int i = cursor; i < handler.slots.size(); i++) {
             Slot slot = handler.slots.get(i);
             boolean playerSide = slot.inventory instanceof PlayerInventory;
             if (playerSide != (moving == Direction.PUT)) continue;
             if (!slot.hasStack() || !marked(slot.getStack())) continue;
-            if (moving == Direction.TAKE && Utils.isShulker(slot.getStack().getItem()) && shulkersLeft <= 0) continue;
             return slot;
         }
         return null;
     }
 
-    //the shulker boxes in the player's inventory, hotbar, armour and offhand slots included
-    private int shulkersHeld() {
+    //what the player's inventory holds towards max-take: every shulker box, marked or not, and the marked
+    //stacks of single items, those not in the armour and offhand slots, which Take does not fill; a kind
+    //that is off does not count
+    private int held() {
         PlayerInventory inventory = mc.player.getInventory();
         int held = 0;
         for (int i = 0; i < inventory.size(); i++) {
             ItemStack stack = inventory.getStack(i);
-            if (Utils.isShulker(stack.getItem())) held += stack.getCount();
+            if (stack.isEmpty()) continue;
+            boolean counts = Utils.isShulker(stack.getItem()) ? shulkers.get() : i < PlayerInventory.MAIN_SIZE && itemMarked(stack);
+            if (counts) held += takeCount(stack);
         }
         return held;
+    }
+
+    //what a stack counts towards max-take: a shulker box each, single items by the stack
+    private static int takeCount(ItemStack stack) {
+        return Utils.isShulker(stack.getItem()) ? stack.getCount() : 1;
     }
 
     private long sleep() {

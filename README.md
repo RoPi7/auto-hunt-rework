@@ -730,33 +730,32 @@ trail-follower's.
 
 `advanced-stealer` marks stacks and moves only the marked ones.
 
-- **Item marks**: with `single-items` (Items group, on) an item is marked when it is on `items` and has
-  the `enchantments`: with `enchantment-combination` OR (the default) one of them, with AND every one;
-  enchanted books count by the enchantments they store. Either list left empty is left out (`items`
-  empty: any item with the enchantments); with both empty no item is marked. `1.19-items` (off) adds
-  every item that came after 1.12.2 to `items` (the name is older than the cutoff). Off, only shulker boxes are marked.
-- **Shulker marks**: a shulker box is marked by what it holds (Shulkers group, `shulkers` on). The stacks of `shulker-items` count together towards its fill, each as its share
-  of a full stack, a full stack in each of its 27 slots being 100%; the fill has to lie between
-  `fill-min-percent` (0) and `fill-max-percent` (100). With `combination` OR (the default) at least one of
-  the shulker items has to be in it, with AND every one of them. With `shulker-items` empty every item
-  counts, and every shulker box in the fill range is marked, an empty one too when the minimum is 0.
-  With `shulker-enchantments` only the stacks that have them count, towards the fill and as shulker
-  items (`shulker-enchantment-combination` OR: one of them, AND: every one; books by what they store);
-  with `shulker-items` empty the box then has to hold at least one such stack.
-  `shulker-1.19-items` (off) adds every item that came after 1.12.2 to `shulker-items` (with AND, every one of
-  them then has to be in the box). `same-item` (off) also wants one item of those counting towards the
-  fill to fill `same-item-percent` (50) of the box on its own, measured as the fill is. `invert-filter`
-  (off) comes last and turns the verdict of all of that round: every shulker box the rest would mark is
-  left unmarked, and every other one is marked. With `shulker-items` totems, fill 60 to 100 and
+- **The filter** (Items group) is one for single items and for what shulker boxes hold: a stack fits when
+  it is on `items` and has the `enchantments`, with `enchantment-combination` OR (the default) one of
+  them, with AND every one; enchanted books count by the enchantments they store. Either list left empty
+  is left out. `1.19-items` (off) adds every item that came after 1.12.2 to `items` (the name is older
+  than the cutoff).
+- **Single items**: with `single-items` (on) an item that fits the filter is marked; with both lists empty
+  none is. Nothing in the Shulkers group applies to single items.
+- **Shulker boxes**: with `shulkers` (on) a shulker box is marked by the stacks in it that fit the filter.
+  They count together towards its fill, each as its share of a full stack, a full stack in each of its 27
+  slots being 100%; the fill has to lie between `fill-min-percent` (0) and `fill-max-percent` (100). With
+  `combination` OR (the default) at least one of the listed items has to be in it, with AND every one of
+  them (with `1.19-items` on, all of those too). With no items listed every item counts, and every
+  shulker box in the fill range is marked, an empty one too when the minimum is 0; with enchantments set
+  it then has to hold at least one stack that has them. `same-item` (off) also wants one item of those
+  counting towards the fill to fill `same-item-percent` (50) of the box on its own, measured as the fill
+  is. `invert-filter` (off) comes last and turns the verdict of all of that round: every shulker box the
+  rest would mark is left unmarked, and every other one is marked. With `items` totems, fill 60 to 100 and
   `invert-filter` on, every box less than 60% full of totems is marked, one without totems included.
-- **Items after 1.12.2**: a list kept in the addon (816 items), checked against 1.21.11's items --
+- **Items after 1.12.2**: a list kept in the addon (814 items), checked against 1.21.11's items --
   1.13's ocean items, stripped logs and wood blocks; 1.14's village blocks, new slabs, stairs and walls,
   signs and dyes; 1.15's bees; 1.16's nether woods, blackstone and netherite; 1.17's copper, amethyst,
   deepslate, candles and cave plants; the Wild Update's mangroves, mud, sculk and frogs; 1.20's cherry,
   bamboo, hanging signs, sherds, trims and sniffer; the trial chambers and tuff of 1.20.5 and 1.21; the
   pale garden, resin and coloured bundles of 1.21.2 and 1.21.4; the plants, harnesses, shelves and
   copper gear of 1.21.5 to 1.21.9; 1.21.11's spears and nautilus armour; the spawn eggs of the mobs
-  those versions brought. Items 1.13 only renamed (dyes, fish, skulls, the dirt path) are not on it.
+  those versions brought. Items 1.13 only renamed (dyes, fish, skulls, the dirt path), the carved pumpkin and the petrified oak slab are not on it.
 - **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
   `shulker-color` for shulker boxes.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
@@ -768,10 +767,11 @@ trail-follower's.
 - Stacks move one shift-click at a time, `delay` (20 ms) plus up to `random-delay` (50 ms) apart, as
   inventory-tweaks' steal does, but on the client thread. A stack that does not fit stays where it is. The
   move stops when the container closes.
-- `max-take` (36) caps the shulker boxes: Take moves only as many as the player's inventory is short of
-  that many. The inventory is counted once when the take starts, every shulker box in it, marked or not;
-  after that the boxes moved are counted, as the inventory itself catches up with the clicks only later.
-  Marked single items are still taken.
+- `max-take` (36) caps what Take moves, shulker boxes and stacks of single items together: it takes only
+  as many as the player's inventory is short of that number. The inventory is counted once when the take
+  starts -- every shulker box in it, marked or not, and every marked stack of single items, a stack
+  counting as one, worn armour and the offhand left out; a kind switched off (`shulkers`, `single-items`) is not counted. After that the stacks
+  moved are counted, as the inventory itself catches up with the clicks only later.
 
 ### Chunk data files
 
