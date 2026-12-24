@@ -284,9 +284,7 @@ public class AutoRegear extends Module {
 
     private final ProjectileShield shield = new ProjectileShield("Regear", chat);
 
-    //with nowhere within two blocks to put the box above the account, how far around to look for
-    //somewhere to stand under such a spot; and the crouching for a container that will not open
-    private static final int SHULKER_WALK_RADIUS = 8;
+    //the crouching for a container that will not open
     private static final int CROUCH_AFTER_REQUESTS = 2;
     private static final int CROUCH_COUNT = 3;
 
@@ -330,14 +328,11 @@ public class AutoRegear extends Module {
         shulkerPlaceTries = 0;
         shulkerPos = null;
         shulkerSpot = null;
-        standSpot = null;
-        standWalkStartedAt = -1;
         miningAbove = null;
         digFromY = Integer.MIN_VALUE;
         clearingSince = -1;
         wayCleared = false;
         airPlaceFace = null;
-        airPlaceTries = 0;
         shield.reset();
 
         openRequestedAt = -1;
@@ -813,10 +808,6 @@ public class AutoRegear extends Module {
         return against != null && !solid(pos.offset(against.getOpposite()));
     }
 
-    private boolean shulkerPlaceable(BlockPos pos) {
-        return placeable(pos) && opensWhenPlaced(pos);
-    }
-
     private boolean inReach(BlockPos pos) {
         return mc.player.canInteractWithBlockAt(pos, 1);
     }
@@ -837,68 +828,6 @@ public class AutoRegear extends Module {
         }
 
         return null;
-    }
-
-    /**
-     * A spot above the account's head for the shulker box, within two blocks horizontally: two or
-     * three blocks over the feet, with something to place it against, room for its lid, and in
-     * reach. The mined box then drops onto the account.
-     */
-    private BlockPos findShulkerSpotAbove() {
-        BlockPos feet = mc.player.getBlockPos();
-        BlockPos best = null;
-        double bestScore = Double.MAX_VALUE;
-
-        for (int dy = 2; dy <= 3; dy++) {
-            for (int dx = -2; dx <= 2; dx++) {
-                for (int dz = -2; dz <= 2; dz++) {
-                    BlockPos pos = feet.add(dx, dy, dz);
-                    if (!shulkerPlaceable(pos) || !inReach(pos)) continue;
-
-                    double score = Math.hypot(dx, dz) + (dy - 2) * 0.5;
-                    if (score < bestScore) {
-                        bestScore = score;
-                        best = pos;
-                    }
-                }
-            }
-        }
-
-        return best;
-    }
-
-    //whether a block could be placed here by somebody standing under it: replaceable, with a neighbour to place against
-    private boolean placeableFromBelow(BlockPos pos) {
-        return mc.world.getBlockState(pos).isReplaceable() && BlockUtils.getPlaceSide(pos) != null;
-    }
-
-    private boolean standable(BlockPos pos) {
-        return solid(pos.down()) && !solid(pos) && !solid(pos.up()) && mc.world.getBlockState(pos).getFluidState().isEmpty();
-    }
-
-    /** The nearest spot within radius the account could stand on with a placeable spot two or three blocks over it. */
-    private BlockPos findStandSpotForShulker(int radius) {
-        BlockPos feet = mc.player.getBlockPos();
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                for (int dy = -2; dy <= 2; dy++) {
-                    BlockPos stand = feet.add(dx, dy, dz);
-                    if (!standable(stand)) continue;
-                    if (!placeableFromBelow(stand.up(2)) && !placeableFromBelow(stand.up(3))) continue;
-
-                    double dist = Math.hypot(dx, dz) + Math.abs(dy) * 2;
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        best = stand;
-                    }
-                }
-            }
-        }
-
-        return best;
     }
 
     /** Puts an item from anywhere in the inventory into hotbar slot `hotbar` and places it at pos. */
@@ -1335,11 +1264,8 @@ public class AutoRegear extends Module {
     //--- step 4: place the shulker box above the account --------------------------------------------------------
 
     private BlockPos shulkerSpot = null;
-    private BlockPos standSpot = null;
-    private int standWalkStartedAt = -1;
-    private static final int STAND_WALK_TIMEOUT_TICKS = 20 * 20;
 
-    //making room over the head when nothing above takes the box: the block right over the head is
+    //making room over the head when the box cannot go there: the block right over the head is
     //mined when it can be; where it is bedrock the floor under the feet is dug out instead, the
     //account drops a block and the box goes into what was its head space. Tried once per regear
     private static final int CLEAR_TICKS = 20 * 20;
@@ -1348,15 +1274,12 @@ public class AutoRegear extends Module {
     private int clearingSince = -1;
     private boolean wayCleared = false;           //tried already, done or not: not again this regear
 
-    //the first choice for the box: air-placed into the block right over the head, nothing to place
-    //it against needed, opening downwards. The face the hit goes on while it is (the box opens that
-    //way), null for an ordinary placement; the tries over the head, after which the other places
-    //are tried; and all tries, so a box the server keeps refusing ends the regear rather than
-    //going round step 4 and 5 for ever
-    private static final int AIR_PLACE_TRIES = 3;
+    //the one place for the box: air-placed into the block right over the head, nothing to place it
+    //against needed, opening downwards. The face the hit goes on while it is (the box opens that way);
+    //and all tries, so a box the server keeps refusing ends the regear rather than going round step 4
+    //and 5 for ever
     private static final int SHULKER_PLACE_TRIES = 8;
     private Direction airPlaceFace = null;
-    private int airPlaceTries = 0;
     private int shulkerPlaceTries = 0;
 
     private boolean isLava(BlockPos pos) {
@@ -1448,7 +1371,7 @@ public class AutoRegear extends Module {
         if (miningAbove == null && digFromY == Integer.MIN_VALUE) return false;
 
         if (tickCounter - clearingSince > CLEAR_TICKS) {
-            chat.important("Regear: could not make room for the box over my head in " + (CLEAR_TICKS / 20) + " s -- trying elsewhere");
+            chat.important("Regear: could not make room for the box over my head in " + (CLEAR_TICKS / 20) + " s");
             clearingDone();
             return false;
         }
@@ -1535,49 +1458,16 @@ public class AutoRegear extends Module {
             return false;
         }
 
-        //right over the head first, opening downwards: the mined box then drops onto the account
-        if (shulkerSpot == null) airPlaceOverHead();
+        //right over the head and nowhere else, opening downwards: the mined box then drops onto the
+        //account. A block there is mined first (where it is bedrock, a block dug down, so the box goes
+        //into what was the head space); with no room to be made the regear ends
+        if (shulkerSpot == null && !airPlaceOverHead()) {
+            if (!wayCleared && startClearing()) return false;
 
-        if (shulkerSpot == null) {
-            shulkerSpot = findShulkerSpotAbove();
-
-            //nothing above takes the box: room is made over the head before anything else is tried
-            //-- the block there mined, after which it goes over the head after all
-            if (shulkerSpot == null && !wayCleared && startClearing()) return false;
-
-            if (shulkerSpot == null) {
-                //somewhere to stand under such a spot, within walking distance
-                if (standSpot == null) {
-                    standSpot = findStandSpotForShulker(SHULKER_WALK_RADIUS);
-                    standWalkStartedAt = tickCounter;
-                    if (standSpot != null) chat.debug("Regear: nowhere above to put the box -- walking to " + standSpot.toShortString());
-                }
-
-                if (standSpot != null) {
-                    boolean there = mc.player.getBlockPos().getManhattanDistance(standSpot) <= 1;
-                    boolean timedOut = tickCounter - standWalkStartedAt > STAND_WALK_TIMEOUT_TICKS;
-
-                    if (!there && !timedOut) {
-                        walkTo(standSpot, new Pathing.Block(standSpot), "a spot under which the box can go");
-                        return false;
-                    }
-
-                    stopWalking();
-                    standSpot = null;
-                    shulkerSpot = findShulkerSpotAbove();
-                }
-
-                if (shulkerSpot == null) {
-                    shulkerSpot = findFloorSpotBeside();
-                    if (shulkerSpot != null) chat.debug("Regear: nothing to place the box against above -- putting it on the floor beside me at " + shulkerSpot.toShortString());
-                }
-
-                if (shulkerSpot == null && !airPlaceBeside()) {
-                    chat.important("Regear: nowhere to put the shulker box -- giving up this regear");
-                    giveUp();
-                    return false;
-                }
-            }
+            chat.important("Regear: no room for the shulker box right over my head at " + mc.player.getBlockPos().up(2).toShortString()
+                + " (" + blockName(mc.player.getBlockPos().up(2)) + ") -- giving up this regear");
+            giveUp();
+            return false;
         }
 
         stopWalking();
@@ -1588,9 +1478,7 @@ public class AutoRegear extends Module {
             return false;
         }
 
-        boolean placed = airPlaceFace != null
-            ? airPlaceItem(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()), airPlaceFace)
-            : placeItemAt(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()));
+        boolean placed = airPlaceItem(shulkerSpot, stack -> allowedShulkerItem(stack.getItem()), airPlaceFace);
         airPlaceFace = null;
 
         if (!placed) {
@@ -1618,10 +1506,9 @@ public class AutoRegear extends Module {
     }
 
     /**
-     * The first choice: the box air-placed into the block right over the head, nothing to place it
-     * against needed, opening downwards into the head space (see lidSide). False when the block
-     * over the head is taken, out of reach, has no free side for the lid, or the tries over the
-     * head are used up -- the other places are tried then.
+     * The box air-placed into the block right over the head, nothing to place it against needed,
+     * opening downwards into the head space (see lidSide). False when the block over the head is
+     * taken, out of reach or has no free side for the lid.
      */
     private boolean airPlaceOverHead() {
         BlockPos pos = mc.player.getBlockPos().up(2);
@@ -1630,30 +1517,8 @@ public class AutoRegear extends Module {
         Direction face = lidSide(pos);
         if (face == null) return false;
 
-        if (airPlaceTries >= AIR_PLACE_TRIES) {
-            //said once: one over the limit marks it said
-            if (airPlaceTries == AIR_PLACE_TRIES) {
-                airPlaceTries++;
-                chat.debug("Regear: the shulker box would not go over my head in " + AIR_PLACE_TRIES + " tries -- trying elsewhere");
-            }
-            return false;
-        }
-        airPlaceTries++;
-
         chat.debug("Regear: air-placing the shulker box over my head at " + pos.toShortString()
-            + ", opening " + face.asString() + " (try " + airPlaceTries + ")");
-        shulkerSpot = pos;
-        airPlaceFace = face;
-        return true;
-    }
-
-    /** The last way out: the box air-placed into any free block in reach around the account with room for its lid. */
-    private boolean airPlaceBeside() {
-        BlockPos pos = findSpotInAir(spot -> lidSide(spot) != null);
-        if (pos == null) return false;
-
-        Direction face = lidSide(pos);
-        chat.debug("Regear: nowhere else for the box -- air-placing it beside me at " + pos.toShortString() + ", opening " + face.asString());
+            + ", opening " + face.asString() + " (try " + (shulkerPlaceTries + 1) + ")");
         shulkerSpot = pos;
         airPlaceFace = face;
         return true;

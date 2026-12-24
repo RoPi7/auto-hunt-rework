@@ -407,15 +407,12 @@ released (`BlockBreakingKeepAliveMixin`). The old water escape is not ported.
   that has not shown within a second is put down again, five times at most. The shulker box is
   air-placed into the block right over the head, nothing to place it against needed, its lid opening
   downwards into the head space (to a free side, else upwards, when that is blocked), so the mined box
-  drops onto the account. After three over the head that did not show, or with that block taken, it
-  goes wherever a block can be placed against something within two blocks above the head and its lid
-  would have room to open. With no such spot, the block right over the head is mined when it can be
-  (not with lava about it) -- the box then goes over the head after all; when it is bedrock, the
-  floor under the feet is dug out instead -- given solid ground below to land on, no lava beside, and
-  the feet not over an edge -- so the account drops a block and the box goes into what was its head
-  space. Only after that does it walk up to eight blocks to a place it can stand under one; failing
-  that the box goes on the floor beside it, and with nowhere on the floor either it is air-placed
-  into any free block in reach with room for its lid. Eight placements of the box end the regear.
+  drops onto the account. It goes nowhere else -- never beside or below the account. With that block
+  taken it is mined first (not with lava about it), and the box goes there after all; when it is
+  bedrock, the floor under the feet is dug out instead -- given solid ground below to land on, no lava
+  beside, and the feet not over an edge -- so the account drops a block and the box goes into what was
+  its head space, again right over the head. With no room to be made there the regear ends, and so do
+  eight placements of the box that did not show.
 - Every air-place selects its hotbar slot again once the turn towards the spot has gone out, a tick
   or more later, and places nothing if the slot no longer holds the item: the server places whatever
   is in hand, and a regear once put down netherrack where its ender chest was meant to go.
