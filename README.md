@@ -273,7 +273,11 @@ decides; in between it flies.
     seen ground, 1 for very and extremely suspicious; the cheapest where it holds several, whether or
     not that kind is clustered -- and the next cluster is the one cheapest to get to, not the nearest.
     Equal weights all round give straight lines.
-  - The route is flown along its line, every turn of it, and drawn as it is flown (`render-skip-route`).
+  - The route is flown along its line, every turn of it, and drawn as it is flown: on the chunk radar
+    (its `render-skip-route`) and in the world (trail-follower's `render-skip-route`, on, in the Skip
+    group) -- the line still to fly from the account through the stops and turns to come, and an outline
+    round every stop's eight by eight chunks, `skip-route-color` and dimmer `skip-route-color-done` once
+    done, all at the account's height.
     A stop is done once it and what it covers have been seen. It is planned three clusters at a time
     within `skip-range` (128 nether chunks), off the game's thread, and added to at its end. It is only
     planned afresh when the skip settings change, the account is more than 768 blocks off it, or it got

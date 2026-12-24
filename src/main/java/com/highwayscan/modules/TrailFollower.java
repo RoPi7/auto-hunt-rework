@@ -2,6 +2,7 @@ package com.highwayscan.modules;
 
 import com.highwayscan.HighwayScanAddon;
 import com.highwayscan.data.CheckoutRoute;
+import com.highwayscan.data.SkipPlanner;
 import com.highwayscan.data.SkipRoute;
 import com.highwayscan.data.TrailGoals;
 import com.highwayscan.modules.elytrafly.AddonElytraFly;
@@ -17,12 +18,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.packets.PacketEvent;
+import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.widgets.WWidget;
 import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.settings.BoolSetting;
+import meteordevelopment.meteorclient.settings.ColorSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.EnumSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
@@ -40,6 +43,7 @@ import meteordevelopment.meteorclient.utils.misc.input.Input;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.PlayerUtils;
+import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.Dimension;
 import meteordevelopment.meteorclient.utils.world.TickRate;
 import meteordevelopment.orbit.EventHandler;
@@ -549,6 +553,29 @@ public class TrailFollower extends Module {
         .defaultValue(128)
         .range(16, 256)
         .sliderRange(16, 256)
+        .build()
+    );
+
+    public final Setting<Boolean> renderSkipRoute = sgSkip.add(new BoolSetting.Builder()
+        .name("render-skip-route")
+        .description("Draws the skip route in the world while a skip mode is flown in the overworld: the line still to fly, from the account through the stops and turns to come, and an outline round every stop's eight by eight chunks, dimmer once done. At the account's height.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<SettingColor> skipRouteColor = sgSkip.add(new ColorSetting.Builder()
+        .name("skip-route-color")
+        .description("Color of the line still to fly and of the stops to come.")
+        .defaultValue(new SettingColor(255, 80, 220, 220))
+        .visible(renderSkipRoute::get)
+        .build()
+    );
+
+    public final Setting<SettingColor> skipRouteDoneColor = sgSkip.add(new ColorSetting.Builder()
+        .name("skip-route-color-done")
+        .description("Color of the stops that are done.")
+        .defaultValue(new SettingColor(102, 32, 88, 140))
+        .visible(renderSkipRoute::get)
         .build()
     );
 
@@ -1772,6 +1799,43 @@ public class TrailFollower extends Module {
     private int emptyInventoryTicks = 0;
     //whether the follower is out of the lava escape's way, so it carries on once the escape is over
     private boolean standingAsideForLava = false;
+
+    /** The skip route in the world, as the radar draws it: the stops as outlines, the line from the account on. */
+    @EventHandler
+    private void onRender(Render3DEvent event) {
+        if (!isActive() || !renderSkipRoute.get() || mc.player == null || PlayerUtils.getDimension() != Dimension.Overworld) return;
+        if (!isSkip(currentMode())) return;
+
+        SkipRoute route = skip.route;
+        int next = route.index();
+        var at = mc.player.getLerpedPos(event.tickDelta);
+        double y = at.y;
+
+        for (int i = 0; i < route.steps.size(); i++) {
+            SkipPlanner.Step step = route.steps.get(i);
+            if (!step.target()) continue;
+            double x1 = step.x() * (double) SkipRoute.CELL_BLOCKS;
+            double z1 = step.z() * (double) SkipRoute.CELL_BLOCKS;
+            double x2 = x1 + SkipRoute.CELL_BLOCKS;
+            double z2 = z1 + SkipRoute.CELL_BLOCKS;
+            SettingColor color = i < next ? skipRouteDoneColor.get() : skipRouteColor.get();
+            event.renderer.line(x1, y, z1, x2, y, z1, color);
+            event.renderer.line(x2, y, z1, x2, y, z2, color);
+            event.renderer.line(x2, y, z2, x1, y, z2, color);
+            event.renderer.line(x1, y, z2, x1, y, z1, color);
+        }
+
+        double fromX = at.x;
+        double fromZ = at.z;
+        for (int i = next; i < route.steps.size(); i++) {
+            SkipPlanner.Step step = route.steps.get(i);
+            double toX = SkipRoute.centreX(step);
+            double toZ = SkipRoute.centreZ(step);
+            event.renderer.line(fromX, y, fromZ, toX, y, toZ, skipRouteColor.get());
+            fromX = toX;
+            fromZ = toZ;
+        }
+    }
 
     @EventHandler
     private void onPostTick(TickEvent.Post event) {
