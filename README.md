@@ -214,7 +214,11 @@ decides; in between it flies.
   all six sides two blocks out, the furthest first (a steep line counts as shorter, the aim is held
   within 30 degrees up or down), the first with a line clear of blocks and fluids. With none, the
   elytra comes off for two seconds to kill the boost; with nowhere to put it, the glide turns back
-  the way it came. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
+  the way it came. In the nether the sixth wall hit within 10 seconds is not turned from: Baritone's flight is called
+  off and held off till the account has landed -- and got out of any lava it fell into, the lava escape
+  going first -- and it then walks `wall-walk-distance` (64) blocks towards the goal, no further than
+  the goal, and takes off only there (or where Baritone stops walking, or after 40 s without getting
+  anywhere). A wall walk the account falls into lava on is walked again after the escape. On the `Line` in the nether, a goal that comes back a fourth time among the last 60 the line
   has moved on to -- Baritone's way round something leading back along the line, the goal going back
   with the account -- is held and flown to (status Backtracking) instead of moving on; got no nearer
   to in `backtrack-timeout-seconds`, one `midair-stuck-blocks` further along the line is, once. If all of that still covers less than the `hardstuck-guard`'s distances in

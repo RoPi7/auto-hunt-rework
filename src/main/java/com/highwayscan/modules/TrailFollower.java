@@ -1028,6 +1028,15 @@ public class TrailFollower extends Module {
         .build()
     );
 
+    public final Setting<Integer> wallWalkDistance = sgStuck.add(new IntSetting.Builder()
+        .name("wall-walk-distance")
+        .description("After six wall hits within ten seconds in the nether the account stops flying with Baritone: it lands, is got out of any lava it fell into first, and walks this many blocks towards the goal (no further than the goal) before the flight is asked for again.")
+        .defaultValue(64)
+        .min(1)
+        .sliderRange(8, 256)
+        .build()
+    );
+
     public final Setting<Integer> unstuckHeadroom = sgStuck.add(new IntSetting.Builder()
         .name("unstuck-headroom")
         .description("How much air a spot needs over it, in blocks, for a stuck walk to make for it to take off from.")
@@ -1935,6 +1944,7 @@ public class TrailFollower extends Module {
 
         //Baritone unable to plan the flight from here for too long, and the soul sand of a walk
         unstuck.checkSegmentFailures();
+        unstuck.checkWallWalk();
         unstuck.digSoulSandWhileWalking();
 
         if (!keepSupplied()) return;

@@ -35,7 +35,8 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  *
  * The pieces, in the order the follower's tick meets them:
  *  - the wall turn: a glide that has hit a wall (the damage taken) glides on at the furthest pocket of
- *    open air it has a clear line to;
+ *    open air it has a clear line to; the sixth hit in ten seconds in the nether lands it instead, and once it is
+ *    on the ground (and out of any lava) it walks wall-walk-distance towards the goal;
  *  - the hardstuck logoff: too little ground covered in a five or ten minute window logs off;
  *  - the gap crawl: an account lying in a crack too low to stand up in crawls towards the most room;
  *  - the segment-failure watch: Baritone failing to plan the flight for long enough walks the account
@@ -128,6 +129,9 @@ final class TrailUnstuck {
         wingsShutTicksLeft = 0;
         reequipElytraInTicks = -1;
         lastWallHitTick = -1000;
+        wallHits.clear();
+        wallWalkPending = false;
+        wallWalkTarget = null;
 
         refusedReason = null;
         refusedFrom = null;
@@ -154,6 +158,7 @@ final class TrailUnstuck {
     void abort() {
         if (walking) Pathing.cancel();
         walking = false;
+        wallWalkTarget = null;
         startWalkingNextTick = false;
         unstuckTakeoffSpot = null;
         ceilingWalkExtensions = 0;
@@ -175,6 +180,9 @@ final class TrailUnstuck {
      * set them on this very tick.
      */
     void standAside() {
+        //a wall walk the account fell into lava on is walked again once the escape is over
+        if (walking && wallWalkTarget != null) wallWalkPending = true;
+        wallWalkTarget = null;
         walking = false;
         startWalkingNextTick = false;
         unstuckTakeoffSpot = null;
@@ -646,8 +654,23 @@ final class TrailUnstuck {
      * walked a couple of seconds and a few blocks away from where takeoffs failed.
      */
     private void continueUnstuckWalk() {
-        if (!walking) return;
+        if (!walking) {
+            wallWalkTarget = null;
+            return;
+        }
         if (!mc.player.isOnGround()) return;
+
+        //the wall walk takes off only where it was sent, not at the first place it could
+        if (wallWalkTarget != null) {
+            if (Math.hypot(wallWalkTarget.x - mc.player.getX(), wallWalkTarget.z - mc.player.getZ()) >= WALL_WALK_ARRIVED) return;
+            chat.debug("[TrailFollower] walked the " + Math.round(mc.player.getEntityPos().distanceTo(walkStartedAt)) + " blocks away from the walls -- taking off");
+            Pathing.cancel();
+            walking = false;
+            wallWalkTarget = null;
+            ceilingWalkExtensions = 0;
+            f.intervalCounter = f.scanInterval.get();
+            return;
+        }
 
         boolean atSpot = unstuckTakeoffSpot != null
             && Math.hypot(unstuckTakeoffSpot.getX() + 0.5 - mc.player.getX(), unstuckTakeoffSpot.getZ() + 0.5 - mc.player.getZ()) < AT_SPOT_DISTANCE
@@ -710,6 +733,12 @@ final class TrailUnstuck {
      * over); otherwise the walk ends here, its spot noted if it got nowhere.
      */
     boolean scanGateHoldsWalk() {
+        //the wall walk walks its distance: its time runs out only once Baritone has stopped walking
+        if (walking && wallWalkTarget != null && Pathing.busy()) {
+            f.intervalCounter = -f.unstuckWalkDuration.get();
+            return true;
+        }
+
         if (walking && Pathing.busy() && cannotTakeOff() && ++ceilingWalkExtensions <= MAX_CEILING_WALK_EXTENSIONS) {
             chat.debug("[TrailFollower] still under a ceiling -- walking on");
             f.intervalCounter = -f.unstuckWalkDuration.get();
@@ -723,6 +752,7 @@ final class TrailUnstuck {
 
         ceilingWalkExtensions = 0;
         walking = false;
+        wallWalkTarget = null;
         return false;
     }
 
@@ -2206,7 +2236,8 @@ final class TrailUnstuck {
         String type = pendingHurtType;
         pendingHurtType = null;
 
-        if (type != null && mc.player.isGliding()
+        //landing for the wall walk: no more turns, which would ask for the flight again
+        if (type != null && !wallWalkPending && mc.player.isGliding()
             && (type.equals("flyIntoWall") || (mc.player.horizontalCollision && !type.equals("lava") && !type.equals("inFire")))) {
             startWallTurn(type);
         }
@@ -2271,6 +2302,8 @@ final class TrailUnstuck {
     }
 
     private void startWallTurn(String type) {
+        if (tooManyWallHits(type)) return;
+
         Vec3d v = mc.player.getVelocity();
         float backYaw = MathHelper.wrapDegrees(Math.hypot(v.x, v.z) > 0.05
             ? (float) -Math.toDegrees(Math.atan2(-v.x, -v.z))
@@ -2310,6 +2343,94 @@ final class TrailUnstuck {
         chat.important("[TrailFollower] hit a wall in the air (" + type + ") at " + mc.player.getBlockPos().toShortString()
             + " -- " + where + (again ? ", the second wall within 10 s" : ""));
         HighwayScanAddon.LOG.info("TrailFollower: wall hit ({}) at {}, {}{}", type, mc.player.getBlockPos().toShortString(), where, again ? ", second within 10 s" : "");
+    }
+
+    //--- the wall walk ---------------------------------------------------------------------------------
+
+    //the ticks of the wall hits in the last WALL_HITS_WINDOW_TICKS; this many of them land the account
+    private final ArrayDeque<Integer> wallHits = new ArrayDeque<>();
+    private static final int WALL_HITS_FOR_WALK = 6;
+    private static final int WALL_HITS_WINDOW_TICKS = 20 * 10;
+    //a walk asked for, waiting for the ground; the point the walk under way is sent to
+    private boolean wallWalkPending = false;
+    private Vec3d wallWalkTarget = null;
+    private static final double WALL_WALK_ARRIVED = 3;
+
+    /**
+     * The hit counted; true when it is one too many and the account lands for the wall walk instead of
+     * turning. Nether only: Baritone's flight is the one held off till landing, not the overworld's Pitch40.
+     */
+    private boolean tooManyWallHits(String type) {
+        if (!inNether()) return false;
+        wallHits.addLast(tick());
+        while (!wallHits.isEmpty() && tick() - wallHits.peekFirst() > WALL_HITS_WINDOW_TICKS) wallHits.pollFirst();
+        if (wallHits.size() < WALL_HITS_FOR_WALK) return false;
+
+        int hits = wallHits.size();
+        wallHits.clear();
+        wallWalkPending = true;
+        lastWallHitTick = tick();
+
+        Pathing.cancel();
+        TrailFollower.setPressed(mc.options.jumpKey, false);
+        f.elytraGoal = null;
+        f.elytraHeldTillLanded = true;
+
+        chat.important("[TrailFollower] hit a wall in the air (" + type + ") at " + mc.player.getBlockPos().toShortString() + ", "
+            + hits + " walls within " + (WALL_HITS_WINDOW_TICKS / 20) + " s -- no more flying for now: landing to walk "
+            + f.wallWalkDistance.get() + " blocks towards " + escapeTowards());
+        HighwayScanAddon.LOG.info("TrailFollower: {} wall hits within {} s at {} -- landing for the wall walk", hits, WALL_HITS_WINDOW_TICKS / 20, mc.player.getBlockPos().toShortString());
+        return true;
+    }
+
+    /**
+     * Every tick: a wall walk asked for starts once the account is on the ground with nothing else
+     * working on it; till then the flight stays held off, a glide left to come down. The lava escape
+     * has the account before this is reached, so a fall into lava is escaped first.
+     */
+    void checkWallWalk() {
+        if (!wallWalkPending) return;
+
+        if (!mc.player.isOnGround()) {
+            if (mc.player.isGliding() && !f.elytraHeldTillLanded) {
+                Pathing.cancel();
+                f.elytraGoal = null;
+                f.elytraHeldTillLanded = true;
+                chat.debug("[TrailFollower] the wall walk is still to come -- landing for it");
+            }
+            return;
+        }
+        if (walking || startWalkingNextTick || anyDigRunning() || gapEscapeTicks > 0) return;
+
+        wallWalkPending = false;
+        startWallWalk();
+    }
+
+    /** wall-walk-distance towards the goal, no further than the goal itself; it takes off where it ends. */
+    private void startWallWalk() {
+        ChunkPos towards = escapeTowards();
+        double dx = towards.getCenterX() + 0.5 - mc.player.getX();
+        double dz = towards.getCenterZ() + 0.5 - mc.player.getZ();
+        double length = Math.hypot(dx, dz);
+        double distance = Math.min(f.wallWalkDistance.get(), length);
+        double x = length < 1 ? mc.player.getX() : mc.player.getX() + dx / length * distance;
+        double z = length < 1 ? mc.player.getZ() : mc.player.getZ() + dz / length * distance;
+
+        wallWalkTarget = new Vec3d(x, mc.player.getY(), z);
+        walking = true;
+        startWalkingNextTick = false;
+        unstuckTakeoffSpot = null;
+        ceilingWalkExtensions = 0;
+        walkStartedAt = mc.player.getEntityPos();
+        walkStartedTick = tick();
+        f.intervalCounter = -f.unstuckWalkDuration.get();
+
+        groundTheFlight();
+        Pathing.cancel();
+
+        chat.important("[TrailFollower] walking " + Math.round(distance) + " blocks towards " + towards + " (to "
+            + (int) Math.floor(x) + ", " + (int) Math.floor(z) + ") before flying again");
+        Pathing.pathTo(new Pathing.XZ((int) Math.floor(x), (int) Math.floor(z)));
     }
 
     private int freeMainSlot() {
