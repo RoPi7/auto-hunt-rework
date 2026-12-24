@@ -1286,6 +1286,20 @@ public class TrailFollower extends Module {
         .build()
     );
 
+    public final Setting<Boolean> toggleIndicators = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-indicators")
+        .description("Switch the addon's indicators on with the follower: the logoff or chime on suspicious items, particles, entities and mobs deep down.")
+        .defaultValue(true)
+        .build()
+    );
+
+    public final Setting<Boolean> togglePortalSkipDetector = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-portal-skip-detector")
+        .description("Switch the addon's portal-skip-detector on with the follower: the suspicion levels, mob counts, areas, terrain readings and the portal check.")
+        .defaultValue(true)
+        .build()
+    );
+
     public final Setting<Boolean> toggleAutoTimer = sgCompanions.add(new BoolSetting.Builder()
         .name("toggle-auto-timer")
         .description("Switch the addon's auto-timer on with the follower.")
@@ -1745,6 +1759,8 @@ public class TrailFollower extends Module {
         arm(AutoReconnect.class, toggleAutoReconnect);
         arm(ChunkDataManager.class, toggleChunkDataManager);
         arm(ChunkAnalysis.class, toggleChunkAnalysis);
+        arm(Indicators.class, toggleIndicators);
+        arm(PortalSkipDetector.class, togglePortalSkipDetector);
         arm(AutoTimer.class, toggleAutoTimer);
         arm(AutoEXP.class, toggleAutoExp);
     }
