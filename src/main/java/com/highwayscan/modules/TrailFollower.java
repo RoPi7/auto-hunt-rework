@@ -1300,6 +1300,13 @@ public class TrailFollower extends Module {
         .build()
     );
 
+    public final Setting<Boolean> toggleStashAlert = sgCompanions.add(new BoolSetting.Builder()
+        .name("toggle-stash-alert")
+        .description("Switch the addon's stash-alert on with the follower: storage blocks, chest entities, alert blocks and chest minecarts.")
+        .defaultValue(true)
+        .build()
+    );
+
     public final Setting<Boolean> toggleAutoTimer = sgCompanions.add(new BoolSetting.Builder()
         .name("toggle-auto-timer")
         .description("Switch the addon's auto-timer on with the follower.")
@@ -1761,6 +1768,7 @@ public class TrailFollower extends Module {
         arm(ChunkAnalysis.class, toggleChunkAnalysis);
         arm(Indicators.class, toggleIndicators);
         arm(PortalSkipDetector.class, togglePortalSkipDetector);
+        arm(StashAlert.class, toggleStashAlert);
         arm(AutoTimer.class, toggleAutoTimer);
         arm(AutoEXP.class, toggleAutoExp);
     }
