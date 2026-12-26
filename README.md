@@ -746,7 +746,9 @@ trail-follower's.
   is left out. `1.19-items` (off) adds every item that came after 1.12.2 to `items` (the name is older
   than the cutoff). `durability-min-percent` (0) holds an item that wears out to having at least that
   much of its durability left; items without durability are not held to it. With both lists empty it
-  marks no single item on its own.
+  marks no single item on its own. `invert-filter` (off) comes last, for single items and shulker boxes
+  alike, and turns the verdict round: what the rest would mark is left unmarked, and every other one is
+  marked (single items: with both lists empty still none).
 - **Single items**: with `single-items` (on) an item that fits the filter is marked; with both lists empty
   none is. Nothing in the Shulkers group applies to single items.
 - **Shulker boxes**: with `shulkers` (on) a shulker box is marked by the stacks in it that fit the filter.
@@ -757,8 +759,7 @@ trail-follower's.
   shulker box in the fill range is marked, an empty one too when the minimum is 0; with enchantments set
   it then has to hold at least one stack that has them. `same-item` (off) also wants one item of those
   counting towards the fill to fill `same-item-percent` (50) of the box on its own, measured as the fill
-  is. `invert-filter` (off) comes last and turns the verdict of all of that round: every shulker box the
-  rest would mark is left unmarked, and every other one is marked. With `items` totems, fill 60 to 100 and
+  is. `invert-filter` turns the verdict of all of that round, last. With `items` totems, fill 60 to 100 and
   `invert-filter` on, every box less than 60% full of totems is marked, one without totems included.
 - **Items after 1.12.2**: a list kept in the addon (814 items), checked against 1.21.11's items --
   1.13's ocean items, stripped logs and wood blocks; 1.14's village blocks, new slabs, stairs and walls,

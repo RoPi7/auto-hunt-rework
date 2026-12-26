@@ -53,8 +53,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * marked; with both lists empty none is. With shulkers on, a shulker box is marked by the stacks in it
  * that fit: they fill it to between fill-min-percent and fill-max-percent, counted together, each stack
  * as its share of a full stack; with same-item one of the items fills same-item-percent on its own;
- * with OR at least one of the listed items is in it, with AND every one of them. invert-filter, last,
- * marks the boxes all that does not mark. None of these shulker settings touch single items.
+ * with OR at least one of the listed items is in it, with AND every one of them. None of these shulker
+ * settings touch single items. invert-filter, last, marks the items and the boxes all that does not
+ * mark; with both lists empty still no single item.
  */
 public class AdvancedStealer extends Module {
     public enum Combination { AND, OR }
@@ -135,6 +136,14 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
+    private final Setting<Boolean> invertFilter = sgItems.add(new BoolSetting.Builder()
+        .name("invert-filter")
+        .description("Turns the filter round at the very end, for single items and shulker boxes: what the rest would mark is not marked, and every other one is. For a box with fill 60 to 100: every box less than 60% full of the items, one with none of them included. With both lists empty still no single item is marked.")
+        .defaultValue(false)
+        .visible(() -> singleItems.get() || shulkers.get())
+        .build()
+    );
+
     private final Setting<Integer> fillMinPercent = sgShulkers.add(new IntSetting.Builder()
         .name("fill-min-percent")
         .description("How full of the items that fit the filter a shulker box has to be at least, a full stack in each of its 27 slots being 100.")
@@ -170,14 +179,6 @@ public class AdvancedStealer extends Module {
         .range(0, 100)
         .sliderRange(0, 100)
         .visible(() -> shulkers.get() && sameItem.get())
-        .build()
-    );
-
-    private final Setting<Boolean> invertFilter = sgShulkers.add(new BoolSetting.Builder()
-        .name("invert-filter")
-        .description("Turns the shulker filter round at the very end: the shulker boxes the other shulker settings would mark are not marked, and every other one is. With fill 60 to 100: every box less than 60% full of the items, one with none of them included.")
-        .defaultValue(false)
-        .visible(shulkers::get)
         .build()
     );
 
@@ -319,7 +320,8 @@ public class AdvancedStealer extends Module {
         if (!singleItems.get()) return false;
         //no filter at all marks nothing, rather than every item there is
         if (anyItem() && enchantments.get().isEmpty()) return false;
-        return fits(stack);
+        //invert-filter turns the verdict round, last
+        return fits(stack) != invertFilter.get();
     }
 
     //whether no item is listed, which leaves the items part of the filter out
