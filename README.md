@@ -744,7 +744,9 @@ trail-follower's.
   it is on `items` and has the `enchantments`, with `enchantment-combination` OR (the default) one of
   them, with AND every one; enchanted books count by the enchantments they store. Either list left empty
   is left out. `1.19-items` (off) adds every item that came after 1.12.2 to `items` (the name is older
-  than the cutoff).
+  than the cutoff). `durability-min-percent` (0) holds an item that wears out to having at least that
+  much of its durability left; items without durability are not held to it. With both lists empty it
+  marks no single item on its own.
 - **Single items**: with `single-items` (on) an item that fits the filter is marked; with both lists empty
   none is. Nothing in the Shulkers group applies to single items.
 - **Shulker boxes**: with `shulkers` (on) a shulker box is marked by the stacks in it that fit the filter.
@@ -769,7 +771,8 @@ trail-follower's.
 - **Highlight** (on): marked slots are coloured in every inventory screen, `item-color` for items and
   `shulker-color` for shulker boxes.
 - **Take and Put**, in the containers of `screens` (single and double chests, shulker boxes): `buttons`
-  (on) puts Take and Put above the container's top right corner, clear of inventory-tweaks' Steal and Dump.
+  (on) puts Take and Put above the container's top right corner, clear of inventory-tweaks' Steal and Dump,
+  and right of them an `Auto-take: on/off` button that switches `auto-take` for the containers opened after.
   Take moves the marked stacks out of the container into the player's inventory, Put the marked stacks of
   the player's inventory into the container. `middle-click` (on) takes, as Take does, and with shift held
   puts, as Put does; over a shulker box or ender chest the click is left to `better-tooltips` when that opens contents with it. `auto-take`

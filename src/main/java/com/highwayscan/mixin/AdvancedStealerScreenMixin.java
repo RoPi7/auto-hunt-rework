@@ -25,8 +25,8 @@ import static org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE;
 
 /**
  * advanced-stealer in the inventory screens: the marked slots coloured, the Take and Put buttons above
- * the container's top right corner (inventory-tweaks' Steal and Dump sit at its top left), and the
- * middle click that takes (puts with shift held).
+ * the container's top right corner (inventory-tweaks' Steal and Dump sit at its top left) with the
+ * auto-take switch right of them, and the middle click that takes (puts with shift held).
  */
 @Mixin(HandledScreen.class)
 public abstract class AdvancedStealerScreenMixin<T extends ScreenHandler> extends Screen {
@@ -57,6 +57,17 @@ public abstract class AdvancedStealerScreenMixin<T extends ScreenHandler> extend
         addDrawableChild(ButtonWidget.builder(Text.literal("Put"), button -> stealer.put(getScreenHandler()))
             .dimensions(x + backgroundWidth - 40, y - 22, 40, 20)
             .build());
+        //right of Put, past the container's edge: left of Take is inventory-tweaks' Steal and Dump
+        addDrawableChild(ButtonWidget.builder(highwayScan$autoTakeLabel(stealer), button -> {
+                stealer.toggleAutoTake();
+                button.setMessage(highwayScan$autoTakeLabel(stealer));
+            })
+            .dimensions(x + backgroundWidth + 2, y - 22, 80, 20)
+            .build());
+    }
+
+    private static Text highwayScan$autoTakeLabel(AdvancedStealer stealer) {
+        return Text.literal("Auto-take: " + (stealer.autoTakeOn() ? "on" : "off"));
     }
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)

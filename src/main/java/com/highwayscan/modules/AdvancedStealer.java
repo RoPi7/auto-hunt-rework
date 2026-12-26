@@ -125,6 +125,16 @@ public class AdvancedStealer extends Module {
         .build()
     );
 
+    private final Setting<Integer> durabilityMinPercent = sgItems.add(new IntSetting.Builder()
+        .name("durability-min-percent")
+        .description("How much of its durability an item that wears out has to have left at least, as a single item and in shulker boxes, on top of the rest of the filter. Items without durability are not held to it. 0: no minimum.")
+        .defaultValue(0)
+        .range(0, 100)
+        .sliderRange(0, 100)
+        .visible(() -> singleItems.get() || shulkers.get())
+        .build()
+    );
+
     private final Setting<Integer> fillMinPercent = sgShulkers.add(new IntSetting.Builder()
         .name("fill-min-percent")
         .description("How full of the items that fit the filter a shulker box has to be at least, a full stack in each of its 27 slots being 100.")
@@ -204,7 +214,7 @@ public class AdvancedStealer extends Module {
 
     private final Setting<Boolean> buttons = sgMove.add(new BoolSetting.Builder()
         .name("buttons")
-        .description("Shows Take and Put buttons above the container: Take moves the marked stacks out of it, Put moves the marked stacks of the player's inventory into it.")
+        .description("Shows Take and Put buttons above the container: Take moves the marked stacks out of it, Put moves the marked stacks of the player's inventory into it. Beside them a button switches auto-take on and off.")
         .defaultValue(true)
         .build()
     );
@@ -317,11 +327,19 @@ public class AdvancedStealer extends Module {
         return items.get().isEmpty() && !newItems.get();
     }
 
-    //the filter single items and the stacks in shulker boxes share: the items list and the enchantments
+    //the filter single items and the stacks in shulker boxes share: the items list, the enchantments and the durability
     private boolean fits(ItemStack stack) {
         Item item = stack.getItem();
         boolean listed = anyItem() || items.get().contains(item) || newItems.get() && NewItems.get().contains(item);
-        return listed && enchanted(stack);
+        return listed && enchanted(stack) && durable(stack);
+    }
+
+    //whether an item that wears out has durability-min-percent of its durability left; one that doesn't always has
+    private boolean durable(ItemStack stack) {
+        int min = durabilityMinPercent.get();
+        if (min <= 0 || !stack.isDamageable()) return true;
+        int max = stack.getMaxDamage();
+        return (max - stack.getDamage()) * 100.0 / max >= min;
     }
 
     //whether a stack has the enchantments, any or all of them; none wanted is always true
@@ -394,6 +412,15 @@ public class AdvancedStealer extends Module {
 
     public boolean middleClickTakes(ScreenHandler handler) {
         return middleClick.get() && worksIn(handler);
+    }
+
+    public boolean autoTakeOn() {
+        return autoTake.get();
+    }
+
+    /** The auto-take button: switched for the next container opened, not the one it is pressed in. */
+    public void toggleAutoTake() {
+        autoTake.set(!autoTake.get());
     }
 
     // moving
