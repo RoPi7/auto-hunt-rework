@@ -489,6 +489,11 @@ main menu too.
   listed with `log-debug`. A value of `-`, empty or `null` means "unchanged".
 - **Clears** (`/getClear`): the errand, the waiting routine and the goal, as the website says, through
   `clear-state`.
+- **Signs** (`upload-signs`, on; `/postSigns`): every chunk that arrives with a sign written on (both
+  sides, hanging signs too) sends its signs -- position and text -- and the server makes them a
+  waypoint in its Signs group, or adds them to a signs waypoint nearby. Blank signs and the igloo
+  basement's two arrows are left out, a chunk is sent once a session (again after a server error),
+  and nothing goes in the login queue's waiting room.
 
 **Buttons** at the top of the module:
 

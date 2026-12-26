@@ -9,6 +9,7 @@ import com.highwayscan.pathing.Pathing;
 import com.highwayscan.remote.ConfigTransfer;
 import com.highwayscan.remote.RegionSync;
 import com.highwayscan.remote.RemoteRoutine;
+import com.highwayscan.remote.SignWaypoints;
 import com.highwayscan.utils.ChatLog;
 import com.highwayscan.utils.Heading;
 import com.highwayscan.utils.PersistentState;
@@ -19,6 +20,7 @@ import meteordevelopment.meteorclient.gui.widgets.containers.WHorizontalList;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.events.game.GameJoinedEvent;
 import meteordevelopment.meteorclient.events.game.OpenScreenEvent;
+import meteordevelopment.meteorclient.events.world.ChunkDataEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
@@ -221,6 +223,13 @@ public class RemoteFoundation extends Module {
         .build()
     );
 
+    public final Setting<Boolean> uploadSigns = sgWebsite.add(new BoolSetting.Builder()
+        .name("upload-signs")
+        .description("Send the signs with writing on them in every chunk that arrives to the website, which makes them waypoints in its Signs group. Blank signs and the igloo's arrows are left out.")
+        .defaultValue(true)
+        .build()
+    );
+
     // Regions
 
     public final Setting<Boolean> uploadRegions = sgRegions.add(new BoolSetting.Builder()
@@ -265,6 +274,8 @@ public class RemoteFoundation extends Module {
     private final ConfigTransfer transfer = new ConfigTransfer(this);
 
     private final RegionSync regions = new RegionSync(this);
+
+    private final SignWaypoints signs = new SignWaypoints(this);
 
     /** The chunk data's uploads and downloads, for the data manager and the auto-timer. */
     public RegionSync regions() {
@@ -484,6 +495,12 @@ public class RemoteFoundation extends Module {
     private void onGameJoined(GameJoinedEvent event) {
         logoffMessage = null;
         speedFromMs = 0;
+    }
+
+    //the signs in each chunk as it arrives, for the website's Signs waypoints
+    @EventHandler
+    private void onChunkData(ChunkDataEvent event) {
+        if (enabled() && uploadSigns.get()) signs.onChunkLoaded(event.chunk());
     }
 
     //Meteor posts the tick events on every client tick, at the main menu as well as in a world
